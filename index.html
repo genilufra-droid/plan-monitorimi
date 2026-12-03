@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="sq">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plan Monitorimi &amp; Raportimi — Sistemi i Punonjësve</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- ============ HYRJA (LOGIN) ============ -->
+<div id="loginView" class="login-wrap">
+  <form class="login-card" id="loginForm" autocomplete="on">
+    <div class="lg">
+      <div class="logo" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 30 30"><path fill="#fff" d="M15 1.5l2.7 6.4 4.6-4.6 1.4 7.4 7.4-1.6-4.8 5.7 6.5 3.5-6.9 2.7 4.9 6.3-7.6-.6.6 7.6-6.5-4.5-4.5 6.5.4-7.7-6.7 3.5-2-7.4-7.4 2.1 3.1-7.1L3 15.9l7.1-2.9-5-5.6 7.6.4L15 1.5z"/></svg>
+      </div>
+      <h1>PLAN MONITORIMI<br>&amp; RAPORTIMI I PUNËS</h1>
+    </div>
+    <div class="sub">Sistemi online — planifikim · ekzekutim · raportim · miratim</div>
+
+    <div class="fld-label" for="fEmail">Email</div>
+    <input type="email" id="fEmail" required placeholder="p.sh. punonjes@emertimi.gov.al" autocomplete="username">
+    <div class="fld-label" for="fPass">Fjalëkalimi</div>
+    <input type="password" id="fPass" required placeholder="••••••••" autocomplete="current-password">
+
+    <button type="submit" class="btn-primary" id="btnLogin">Hyr në sistem</button>
+    <div class="login-err" id="loginErr"></div>
+
+    <div class="demo-box" id="demoBox">
+      <b>MODI DEMO (offline)</b> — të dhënat ruhen vetëm në këtë shfletues.<br>
+      Punonjës: <code>punonjes@demo.al</code> / <code>demo123</code><br>
+      Menaxher (raporte &amp; akt rakordimi): <code>menaxher@demo.al</code> / <code>demo123</code>
+    </div>
+  </form>
+</div>
+
+<!-- ============ SHELL I APLIKACIONIT ============ -->
+<div id="appShell" hidden>
+  <nav class="topnav">
+    <div class="logo" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 30 30"><path fill="#fff" d="M15 1.5l2.7 6.4 4.6-4.6 1.4 7.4 7.4-1.6-4.8 5.7 6.5 3.5-6.9 2.7 4.9 6.3-7.6-.6.6 7.6-6.5-4.5-4.5 6.5.4-7.7-6.7 3.5-2-7.4-7.4 2.1 3.1-7.1L3 15.9l7.1-2.9-5-5.6 7.6.4L15 1.5z"/></svg>
+    </div>
+    <div>
+      <div class="app-name">PLAN MONITORIMI</div>
+      <div class="app-sub">Raportim online punonjës ↔ menaxher</div>
+    </div>
+    <div class="spacer"></div>
+    <div class="user-chip">
+      <div class="avatar" id="uAvatar">—</div>
+      <div><div class="nm" id="uName">—</div><div class="rl" id="uRole">—</div></div>
+    </div>
+    <button class="btn-ghost" id="btnLogout">Dil</button>
+  </nav>
+  <div class="modebar" id="modeBanner">MODI DEMO — të dhënat ruhen në shfletuesin tuaj, jo në server. Lidh Supabase në <code>js/config.js</code> për përdorim real.</div>
+
+  <!-- ============ PAMJA E PUNONJËSIT ============ -->
+  <main id="viewEmployee" class="wrap" hidden>
+    <div class="view-head">
+      <h2>Plani &amp; Raporti Javor i Punës</h2>
+      <div class="sub">Plotëso rubrikat A–E; ndryshimet ruhen automatikisht dhe dërgohen te menaxheri me butonin «Dërgo raportin».</div>
+    </div>
+
+    <div class="savebar">
+      <label for="weekPick">Java që raportohet</label>
+      <input type="date" id="weekPick">
+      <button class="btn btn-out" id="btnSaveDraft">Ruaj draft</button>
+      <button class="btn btn-red" id="btnSend">Dërgo raportin</button>
+      <button class="btn btn-out" id="btnPrint">Printo / PDF</button>
+      <label class="btn btn-out" for="fileDoc" style="cursor:pointer;margin:0">＋ Ngarko dokument</label>
+      <input type="file" id="fileDoc" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" hidden>
+      <span class="status" id="saveStatus">—</span>
+    </div>
+    <div id="docList" style="margin-bottom:14px"></div>
+
+    <div class="page paper">
+      <header class="brand">
+        <div class="logo-sm" aria-hidden="true">
+          <svg width="27" height="27" viewBox="0 0 30 30"><path fill="#fff" d="M15 1.5l2.7 6.4 4.6-4.6 1.4 7.4 7.4-1.6-4.8 5.7 6.5 3.5-6.9 2.7 4.9 6.3-7.6-.6.6 7.6-6.5-4.5-4.5 6.5.4-7.7-6.7 3.5-2-7.4-7.4 2.1 3.1-7.1L3 15.9l7.1-2.9-5-5.6 7.6.4L15 1.5z"/></svg>
+        </div>
+        <div>
+          <h1>PLAN MONITORIMI &amp; RAPORTIMI I PUNËS</h1>
+          <div class="sub">Raportim online i punonjësit — planifikim · ekzekutim · raportim · miratim</div>
+        </div>
+      </header>
+
+      <div class="meta">
+        <div class="fld"><div class="lab">Kompania / Njësia</div><div class="val" contenteditable="true" data-key="m-kompania"></div></div>
+        <div class="fld"><div class="lab">Punëtori</div><div class="val" contenteditable="true" data-key="m-punetori"></div></div>
+        <div class="fld"><div class="lab">Pozicioni</div><div class="val" contenteditable="true" data-key="m-pozicioni"></div></div>
+        <div class="fld"><div class="lab">Menaxheri / Drejtuesi</div><div class="val" contenteditable="true" data-key="m-menaxheri"></div></div>
+        <div class="fld"><div class="lab">Java Nr.</div><div class="val" contenteditable="true" data-key="m-java"></div></div>
+        <div class="fld"><div class="lab">Periudha (nga – deri)</div><div class="val" contenteditable="true" data-key="m-periudha"></div></div>
+      </div>
+
+      <section id="sA">
+        <h2 class="sec"><span class="k">A</span>PLANI JAVOR I PUNËS — EKZEKUTIMI DITË PAS DITE <span class="tail">( ✓ = kryer për ditën përkatëse)</span></h2>
+        <table id="tblWeek">
+          <thead><tr><th>NR</th><th>Aktiviteti / Detyra</th><th>Prioriteti</th><th>Statusi</th>
+            <th class="c">E Hën</th><th class="c">Mar</th><th class="c">Mër</th><th class="c">Enj</th><th class="c">Pre</th><th class="c">Sht</th><th class="c">Die</th><th>Shënime</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="progressline">Progresi i javës: <b id="pgTasks">0/5</b> · <b id="pgDays">0/7 ditë aktive</b></div>
+      </section>
+      <hr class="divider">
+
+      <section id="sB">
+        <h2 class="sec"><span class="k">B</span>PUNËT MUJORE — PIKAT E KONTROLLIT <span class="tail">(ditët 7 · 14 · 21 · 28)</span></h2>
+        <table id="tblMonth">
+          <thead><tr><th>NR</th><th>Punë mujore</th><th class="c">Dita 7</th><th class="c">Dita 14</th><th class="c">Dita 21</th><th class="c">Dita 28</th><th>Statusi</th><th>Shënime</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+      <hr class="divider">
+
+      <section id="sC">
+        <h2 class="sec"><span class="k">C</span>MONITORIMI — TREGUESIT E PERFORMANCËS (KPI)</h2>
+        <div class="tiles">
+          <div class="tile"><div class="t">Detyrat e kryera / Totale</div><div class="n" id="tileDone">0/5</div><div class="c" id="tileDonePct">0% e realizuar</div></div>
+          <div class="tile"><div class="t">Ditët e plotësuara (javë)</div><div class="n" id="tileDays">0/7</div><div class="c">nga kontrolli ditor</div></div>
+          <div class="tile"><div class="t">Punët mujore në kontroll</div><div class="n" id="tileCheckpoints">0/20</div><div class="c">checkpoint-e të shënuara</div></div>
+          <div class="tile"><div class="t">Detyrat me vonesë</div><div class="n" id="tileLate">0</div><div class="c">statusi = me vonesë</div></div>
+        </div>
+        <table class="kpitable" id="tblKpi">
+          <thead><tr><th>NR</th><th>Objektivi / Treguesi</th><th class="c">Vlera e synuar</th><th class="c">Vlera e arritur</th><th class="c">%</th><th>Statusi</th><th>Komente</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+      <hr class="divider">
+
+      <section id="sD">
+        <h2 class="sec"><span class="k">D</span>RAPORTI JAVOR I PUNËS <span class="tail">(përmbledhja për menaxherin)</span></h2>
+        <div class="report-card"><div class="rc-lab"><span class="n">1 ·</span>Çfarë u realizua këtë javë (rezultatet kryesore)</div><div contenteditable="true" data-key="d1" data-ph="p.sh. U përfundua shpërndarja e pagave; u mbyllën 12 fatura…"></div></div>
+        <div class="report-card"><div class="rc-lab"><span class="n">2 ·</span>Probleme / bllokime të hasura</div><div contenteditable="true" data-key="d2" data-ph="p.sh. Vonesë në pagesat bankare…"></div></div>
+        <div class="report-card"><div class="rc-lab"><span class="n">3 ·</span>Rreziqe të mundshme për periudhën tjetër</div><div contenteditable="true" data-key="d3" data-ph="p.sh. Afati i afërt i deklarimit tatimor…"></div></div>
+        <div class="report-card"><div class="rc-lab"><span class="n">4 ·</span>Veprime korrigjuese të ndërmarra</div><div contenteditable="true" data-key="d4" data-ph="…"></div></div>
+        <div class="report-card"><div class="rc-lab"><span class="n">5 ·</span>Plani për javën tjetër (objektivat)</div><div contenteditable="true" data-key="d5" data-ph="…"></div></div>
+        <div class="report-card"><div class="rc-lab"><span class="n">6 ·</span>Mbështetje / burime të nevojshme nga menaxhimi</div><div contenteditable="true" data-key="d6" data-ph="…"></div></div>
+      </section>
+      <hr class="divider">
+
+      <section id="sE">
+        <h2 class="sec"><span class="k">E</span>VLERËSIMI DHE MIRATIMI</h2>
+        <div class="sig-grid">
+          <div class="sig-card">
+            <div class="sc-lab">Punëtori — Emër &amp; Firmë</div>
+            <div class="sig-line"><span contenteditable="true" data-key="e-punetori"></span></div>
+            <div class="sig-line small"><span contenteditable="true" data-key="e-data-1"></span></div>
+          </div>
+          <div class="sig-card">
+            <div class="sc-lab">Menaxheri — Vlerësimi (1–5) &amp; Koment</div>
+            <div class="sig-line"><span contenteditable="true" data-key="e-menaxheri">Artur Shehu (Shef)</span></div>
+            <div class="sig-line small"><span contenteditable="true" data-key="e-vleresimi">Vlerësimi / koment</span></div>
+          </div>
+        </div>
+        <div class="note-yellow">
+          <span aria-hidden="true">📌</span>
+          <div><b>Si funksionon:</b> shënimet ruhen në server (Supabase) sapo shkruani · butoni «Dërgo raportin» e paraqet te menaxheri · «Printo / PDF» gjeneron fletën për arkiv.</div>
+        </div>
+      </section>
+      <footer class="docnote">PLAN MONITORIMI &amp; RAPORTIMI I PUNËS · sistem online · prototip</footer>
+    </div>
+  </main>
+
+  <!-- ============ PAMJA E MENAXHERIT ============ -->
+  <main id="viewManager" class="wrap" hidden>
+    <div class="view-head">
+      <h2>Paneli i Menaxherit / Shefit</h2>
+      <div class="sub">Raporte ditore · javore · mujore për çdo punonjës — rakordimi me punën dhe dokumentet zyrtare.</div>
+    </div>
+
+    <div class="mstats">
+      <div class="mstat"><div class="t">Punonjës</div><div class="n" id="msEmployees">0</div><div class="c">në ekip</div></div>
+      <div class="mstat"><div class="t">Raporte të dërguara</div><div class="n" id="msSubmitted">0/0</div><div class="c">për javën e zgjedhur</div></div>
+      <div class="mstat"><div class="t">Realizimi mesatar</div><div class="n" id="msAvg">—</div><div class="c">mesatare e ekipit</div></div>
+      <div class="mstat"><div class="t">Vonesa gjithsej</div><div class="n" id="msLate">0</div><div class="c">statuse “me vonesë”</div></div>
+    </div>
+    <div id="msMissing" style="display:none;background:#fdeceb;border:1px solid #f3bfba;color:#a93226;border-radius:10px;padding:9px 14px;font-size:12px;margin-bottom:14px"></div>
+
+    <div class="panel no-print">
+      <h3>Pasqyra e ekipit</h3>
+      <div class="weekbar">
+        <div>
+          <label for="mWeekPick" style="display:block;font-size:10px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);margin-bottom:5px">Java</label>
+          <input type="date" id="mWeekPick">
+        </div>
+        <div class="quick" style="align-self:flex-end">
+          <button class="pill" id="mPrevWeek">« Java e kaluar</button>
+          <button class="pill" id="mNextWeek">Java tjetër »</button>
+        </div>
+        <div style="align-self:flex-end;font-size:12px;color:var(--muted)">Periudha: <b id="mWeekLabel">—</b></div>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="gtable">
+          <thead><tr><th>NR</th><th>Punonjësi</th><th>Kryer / %</th><th>Checkpoint</th><th>Vonesa</th><th>Statusi</th><th>Veprime</th></tr></thead>
+          <tbody id="empTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel" id="detailPanel" hidden>
+      <div class="detail-head">
+        <div class="avatar" id="dAvatar">—</div>
+        <div>
+          <div style="font-size:16px;font-weight:800" id="dName">—</div>
+          <div style="font-size:11.5px;color:var(--muted)" id="dMeta">—</div>
+        </div>
+        <button class="mini-btn red" id="btnRakordimDetail" style="margin-left:auto">Akt Rakordimi</button>
+      </div>
+      <div class="tabs" id="detailTabs">
+        <button class="tab" data-tab="ditore">Raport ditor</button>
+        <button class="tab on" data-tab="javore">Raport javor</button>
+        <button class="tab" data-tab="mujore">Raport mujor</button>
+      </div>
+      <div id="detailBody"></div>
+    </div>
+  </main>
+</div>
+
+<!-- ============ MODALI: AKT RAKORDIMI ============ -->
+<div class="modal" id="rakordimModal" hidden role="dialog" aria-modal="true" aria-labelledby="rkTitle">
+  <div class="modal-card">
+    <h3 id="rkTitle">Akt Rakordimi</h3>
+    <div class="msub">Punonjësi: <b id="rkEmp">—</b></div>
+
+    <label for="rkPeriod">Periudha</label>
+    <select id="rkPeriod"></select>
+
+    <label for="rkObject">Objekti i rakordimit</label>
+    <textarea id="rkObject" rows="2"></textarea>
+
+    <label for="rkDocs">Dokumentet e verifikuara (një për rresht)</label>
+    <textarea id="rkDocs" rows="5"></textarea>
+
+    <label for="rkFindings">Gjetjet (plotësuar automatikisht nga raporti)</label>
+    <textarea id="rkFindings" rows="5"></textarea>
+
+    <label for="rkScore">Vlerësimi i punonjësit</label>
+    <select id="rkScore"><option value="5">5 — Shkëlqyer</option><option value="4" selected>4 — Mirë</option><option value="3">3 — Mjaftueshëm</option><option value="2">2 — Nën pritshmëritë</option><option value="1">1 — I papranueshëm</option></select>
+
+    <label for="rkDecision">Vendimi</label>
+    <select id="rkDecision"><option value="miratim">Miratim</option><option value="verjetje">Miratim me vërejtje</option><option value="korrigjuese">Detyrë korrigjuese</option></select>
+
+    <label for="rkConclusion">Konkluzioni (plotësoje ti — kërkohet)</label>
+    <textarea id="rkConclusion" placeholder="p.sh. Puna e kryer përputhet me planin dhe me dokumentacionin mbështetës…"></textarea>
+
+    <label class="chk-line"><input type="checkbox" id="rkAck"> Punonjësi u njoh me aktin dhe nënshkroi në shenjë miratimi</label>
+
+    <div class="modal-actions">
+      <button class="btn btn-out" id="rkClose">Mbyll</button>
+      <button class="btn btn-out" id="rkSave">Ruaj aktin</button>
+      <button class="btn btn-red" id="rkPrint">Gjenero &amp; printo Aktin</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" role="status"></div>
+
+<script src="js/config.js"></script>
+<script src="js/sb.js"></script>
+<script src="js/demo-data.js"></script>
+<script src="js/app.js"></script>
+<script>
+  /* butoni "Akt Rakordimi" në kokën e detajit */
+  document.getElementById('btnRakordimDetail').addEventListener('click', function () {
+    if (window.PM_APP && window.PM_APP.openRakordimForSelection) window.PM_APP.openRakordimForSelection();
+  });
+</script>
+</body>
+</html>
