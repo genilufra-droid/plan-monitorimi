@@ -19,13 +19,31 @@
     </div>
     <div class="sub">Sistemi online — planifikim · ekzekutim · raportim · miratim</div>
 
+    <div class="auth-tabs" role="tablist">
+      <button type="button" class="auth-tab on" id="tabLogin" role="tab">Hyrje</button>
+      <button type="button" class="auth-tab" id="tabSignup" role="tab">Regjistrim</button>
+    </div>
+
+    <div id="signupFields" hidden>
+      <div class="fld-label" for="fName">Emri dhe mbiemri</div>
+      <input type="text" id="fName" placeholder="p.sh. Elira Hoxha" autocomplete="name">
+      <div class="fld-label" for="fPos">Pozicioni</div>
+      <input type="text" id="fPos" placeholder="p.sh. Kontabilist / Specialist / Arkivist" list="posSuggest">
+      <datalist id="posSuggest"></datalist>
+      <div class="fld-label" for="fSector">Sektori / Drejtoria</div>
+      <input type="text" id="fSector" placeholder="p.sh. Financa" list="sectorSuggest">
+      <datalist id="sectorSuggest"></datalist>
+    </div>
+
     <div class="fld-label" for="fEmail">Email</div>
     <input type="email" id="fEmail" required placeholder="p.sh. punonjes@emertimi.gov.al" autocomplete="username">
     <div class="fld-label" for="fPass">Fjalëkalimi</div>
     <input type="password" id="fPass" required placeholder="••••••••" autocomplete="current-password">
 
     <button type="submit" class="btn-primary" id="btnLogin">Hyr në sistem</button>
+    <div class="signup-note" id="signupNote" hidden></div>
     <div class="login-err" id="loginErr"></div>
+    <div class="forgot-line"><button type="button" class="linklike" id="btnForgot">Harruat fjalëkalimin? Rivendoseni këtu</button></div>
 
     <div class="demo-box" id="demoBox">
       <b>MODI DEMO (offline)</b> — të dhënat ruhen vetëm në këtë shfletues.<br>
@@ -46,6 +64,7 @@
       <div class="app-sub">Raportim online punonjës ↔ menaxher</div>
     </div>
     <div class="spacer"></div>
+    <button class="btn-ghost bell" id="btnBell" hidden title="Kujtesat">🔔<span id="bellCount">0</span></button>
     <div class="user-chip">
       <div class="avatar" id="uAvatar">—</div>
       <div><div class="nm" id="uName">—</div><div class="rl" id="uRole">—</div></div>
@@ -64,6 +83,8 @@
     <div class="savebar">
       <label for="weekPick">Java që raportohet</label>
       <input type="date" id="weekPick">
+      <button class="btn btn-out" id="btnCopyPrev" title="Plotëson rubrikat me modelin e javës paraprake (pa rezultatet)">⧉ Kopjo javën e kaluar</button>
+      <button class="btn btn-out" id="btnCatalog" title="Zgjidh nga katalogu ose shto të reja">📋 Katalogu</button>
       <button class="btn btn-out" id="btnSaveDraft">Ruaj draft</button>
       <button class="btn btn-red" id="btnSend">Dërgo raportin</button>
       <button class="btn btn-out" id="btnPrint">Printo / PDF</button>
@@ -97,19 +118,27 @@
         <h2 class="sec"><span class="k">A</span>PLANI JAVOR I PUNËS — EKZEKUTIMI DITË PAS DITE <span class="tail">( ✓ = kryer për ditën përkatëse)</span></h2>
         <table id="tblWeek">
           <thead><tr><th>NR</th><th>Aktiviteti / Detyra</th><th>Prioriteti</th><th>Statusi</th>
-            <th class="c">E Hën</th><th class="c">Mar</th><th class="c">Mër</th><th class="c">Enj</th><th class="c">Pre</th><th class="c">Sht</th><th class="c">Die</th><th>Shënime</th></tr></thead>
+            <th class="c">E Hën</th><th class="c">Mar</th><th class="c">Mër</th><th class="c">Enj</th><th class="c">Pre</th><th class="c">Sht</th><th class="c">Die</th><th>Shënime</th><th class="c">✕</th></tr></thead>
           <tbody></tbody>
         </table>
         <div class="progressline">Progresi i javës: <b id="pgTasks">0/5</b> · <b id="pgDays">0/7 ditë aktive</b></div>
+        <div class="addrow no-print">
+          <button type="button" class="btn btn-out" id="btnAddWeek">＋ Shto detyrë</button>
+          <span class="addhint" id="hintWeek"></span>
+        </div>
       </section>
       <hr class="divider">
 
       <section id="sB">
         <h2 class="sec"><span class="k">B</span>PUNËT MUJORE — PIKAT E KONTROLLIT <span class="tail">(ditët 7 · 14 · 21 · 28)</span></h2>
         <table id="tblMonth">
-          <thead><tr><th>NR</th><th>Punë mujore</th><th class="c">Dita 7</th><th class="c">Dita 14</th><th class="c">Dita 21</th><th class="c">Dita 28</th><th>Statusi</th><th>Shënime</th></tr></thead>
+          <thead><tr><th>NR</th><th>Punë mujore</th><th class="c">Dita 7</th><th class="c">Dita 14</th><th class="c">Dita 21</th><th class="c">Dita 28</th><th>Statusi</th><th>Shënime</th><th class="c">✕</th></tr></thead>
           <tbody></tbody>
         </table>
+        <div class="addrow no-print">
+          <button type="button" class="btn btn-out" id="btnAddMonth">＋ Shto punë mujore</button>
+          <span class="addhint" id="hintMonth"></span>
+        </div>
       </section>
       <hr class="divider">
 
@@ -122,9 +151,13 @@
           <div class="tile"><div class="t">Detyrat me vonesë</div><div class="n" id="tileLate">0</div><div class="c">statusi = me vonesë</div></div>
         </div>
         <table class="kpitable" id="tblKpi">
-          <thead><tr><th>NR</th><th>Objektivi / Treguesi</th><th class="c">Vlera e synuar</th><th class="c">Vlera e arritur</th><th class="c">%</th><th>Statusi</th><th>Komente</th></tr></thead>
+          <thead><tr><th>NR</th><th>Objektivi / Treguesi</th><th class="c">Vlera e synuar</th><th class="c">Vlera e arritur</th><th class="c">%</th><th>Statusi</th><th>Komente</th><th class="c">✕</th></tr></thead>
           <tbody></tbody>
         </table>
+        <div class="addrow no-print">
+          <button type="button" class="btn btn-out" id="btnAddKpi">＋ Shto tregues KPI</button>
+          <span class="addhint" id="hintKpi"></span>
+        </div>
       </section>
       <hr class="divider">
 
@@ -158,6 +191,7 @@
           <div><b>Si funksionon:</b> shënimet ruhen në server (Supabase) sapo shkruani · butoni «Dërgo raportin» e paraqet te menaxheri · «Printo / PDF» gjeneron fletën për arkiv.</div>
         </div>
       </section>
+      <div class="next-step no-print" id="nextStepCard" hidden></div>
       <footer class="docnote">PLAN MONITORIMI &amp; RAPORTIMI I PUNËS · sistem online · prototip</footer>
     </div>
   </main>
@@ -169,6 +203,12 @@
       <div class="sub">Raporte ditore · javore · mujore për çdo punonjës — rakordimi me punën dhe dokumentet zyrtare.</div>
     </div>
 
+    <div class="monnav no-print">
+      <button class="monbtn" id="btnMonMonitor" data-panel="monitorPanel">🛡 Monitorimi automatik</button>
+      <button class="monbtn" id="btnMonReport" data-panel="autoReportPanel">📊 Raporti javor automatik</button>
+      <button class="monbtn" id="btnMonRemind" data-panel="reminderPanel">📨 Kujtesat (SMS)</button>
+    </div>
+
     <div class="mstats">
       <div class="mstat"><div class="t">Punonjës</div><div class="n" id="msEmployees">0</div><div class="c">në ekip</div></div>
       <div class="mstat"><div class="t">Raporte të dërguara</div><div class="n" id="msSubmitted">0/0</div><div class="c">për javën e zgjedhur</div></div>
@@ -176,6 +216,39 @@
       <div class="mstat"><div class="t">Vonesa gjithsej</div><div class="n" id="msLate">0</div><div class="c">statuse “me vonesë”</div></div>
     </div>
     <div id="msMissing" style="display:none;background:#fdeceb;border:1px solid #f3bfba;color:#a93226;border-radius:10px;padding:9px 14px;font-size:12px;margin-bottom:14px"></div>
+
+    <div style="margin-bottom:10px" class="no-print">
+      <button class="pill" id="btnAuditToggle">🔍 Gjurmët e sistemit (kush bëri çfarë) <span id="auditCount"></span></button>
+    </div>
+    <div class="panel no-print" id="auditPanel" hidden>
+      <h3>Gjurmët e sistemit (regjistrim automatik në server)</h3>
+      <div style="overflow-x:auto;max-height:420px;overflow-y:auto">
+        <table class="dt-table"><thead><tr><th>Koha</th><th>Përdoruesi</th><th>Veprimi</th><th>Dokumenti</th><th>Detajet</th></tr></thead><tbody id="auditTableBody"></tbody></table>
+      </div>
+    </div>
+
+    <div class="panel no-print" id="monitorPanel" hidden>
+      <div class="panel-head">
+        <h3>Monitorimi automatik — rastet që kërkojnë veprim</h3>
+        <button class="pill" id="btnScanNow">🔄 Skano tani</button>
+      </div>
+      <div id="monitorBody"></div>
+    </div>
+
+    <div class="panel no-print" id="autoReportPanel" hidden>
+      <div class="panel-head">
+        <h3>Raporti javor automatik për menaxherin</h3>
+        <span class="muted-sm">gjenerohet vetë nga motori i monitorimit</span>
+      </div>
+      <div id="autoReportBody"></div>
+    </div>
+
+    <div class="panel no-print" id="reminderPanel" hidden>
+      <div class="panel-head">
+        <h3>Kujtesat për punonjësit — ku konfigurohen</h3>
+      </div>
+      <div id="reminderBody"></div>
+    </div>
 
     <div class="panel no-print">
       <h3>Pasqyra e ekipit</h3>
@@ -217,6 +290,27 @@
   </main>
 </div>
 
+<!-- ============ MODALI: KATALOGU ============ -->
+<div class="modal" id="catalogModal" hidden role="dialog" aria-modal="true" aria-labelledby="ctTitle">
+  <div class="modal-card">
+    <h3 id="ctTitle">Katalogu i punëve</h3>
+    <div class="msub">Zgjidh nga lista — «＋ Te forma» e plotëson menjëherë. Nuk e gjen? Shkruaje lart dhe «Shto» — ruhet për të gjithë ekipin.</div>
+    <div class="tabs" id="catalogTabs" style="margin:10px 0 12px">
+      <button class="tab on" data-cat="detyre_javore">Detyra javore</button>
+      <button class="tab" data-cat="pune_mujore">Punë mujore</button>
+      <button class="tab" data-cat="kpi">KPI</button>
+    </div>
+    <div class="catalog-add">
+      <input type="text" id="catalogNew" placeholder="Shto të re… (p.sh. Përgatitja e dosjes për audit)" maxlength="120">
+      <button class="btn btn-red" id="catalogAddBtn" style="width:auto;margin:0;padding:9px 18px">＋ Shto</button>
+    </div>
+    <div id="catalogList" class="catalog-list"></div>
+    <div class="modal-actions">
+      <button class="btn btn-out" id="catalogClose">Mbyll</button>
+    </div>
+  </div>
+</div>
+
 <!-- ============ MODALI: AKT RAKORDIMI ============ -->
 <div class="modal" id="rakordimModal" hidden role="dialog" aria-modal="true" aria-labelledby="rkTitle">
   <div class="modal-card">
@@ -254,12 +348,95 @@
   </div>
 </div>
 
+<!-- ============ MODALI: RIVENDOSJA E FJALËKALIMIT ============ -->
+<div class="modal" id="resetModal" hidden role="dialog" aria-modal="true" aria-labelledby="rsTitle">
+  <div class="modal-card reset-card">
+    <h3 id="rsTitle">Rivendosja e fjalëkalimit</h3>
+    <div class="msub">Tre hapa të thjeshtë — pa menaxher, pa pritje.</div>
+    <div class="rs-steps" id="rsSteps"><span class="on">1</span><span>2</span><span>3</span></div>
+
+    <div id="rsStep1">
+      <label for="rsEmail">Email i llogarisë</label>
+      <input type="email" id="rsEmail" placeholder="emri@organizata.al" autocomplete="email">
+      <label>Si dëshiron ta marrësh?</label>
+      <div class="rs-modes">
+        <button type="button" class="rs-mode on" id="rsModeCode">Kod me e-mail</button>
+        <button type="button" class="rs-mode" id="rsModeLink">Link me e-mail</button>
+      </div>
+      <div class="rs-hint" id="rsModeHint"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-out" id="rsClose">Mbyll</button>
+        <button type="button" class="btn btn-red" id="rsSend">Vazhdo</button>
+      </div>
+    </div>
+
+    <div id="rsStep2" hidden>
+      <div id="rsCodeForm">
+        <label for="rsCode">Kodi 6-shifror</label>
+        <input type="text" id="rsCode" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code" class="rs-code">
+      </div>
+      <div id="rsLinkForm" hidden>
+        <div class="rs-big">Kontrollo email-in</div>
+        <p class="rs-p">Hap lidhjen që të dërguam për të vendosur fjalëkalimin e re. Nëse nuk e gjen, shiko dosjen Spam.</p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-out" id="rsBack1">Kthehu</button>
+        <button type="button" class="btn btn-red" id="rsVerify">Verifiko kodin</button>
+      </div>
+    </div>
+
+    <div id="rsStep3" hidden>
+      <label for="rsPass">Fjalëkalimi i re</label>
+      <input type="password" id="rsPass" autocomplete="new-password" placeholder="të paktën 6 karaktere">
+      <label for="rsPass2">Përsërit fjalëkalimin</label>
+      <input type="password" id="rsPass2" autocomplete="new-password" placeholder="shkruaje përsëri">
+      <div class="modal-actions">
+        <button type="button" class="btn btn-out" id="rsBack2">Kthehu</button>
+        <button type="button" class="btn btn-red" id="rsSave">Ruaj fjalëkalimin</button>
+      </div>
+    </div>
+
+    <div class="reset-msg" id="resetErr"></div>
+  </div>
+</div>
+
+<!-- ============ MODALI: ÇKA U BË ME KËTË DETYRË? ============ -->
+<div class="modal" id="questionModal" hidden role="dialog" aria-modal="true" aria-labelledby="qTitle">
+  <div class="modal-card q-card-wrap">
+    <h3 id="qTitle">Çka u bë me këtë detyrë?</h3>
+    <div class="msub">Sistemi mbikëqyrësi i kontrollon detyrat e pa kryer. Përgjigjja përditëson planin menjëherë.</div>
+    <div id="questionBody"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-out" id="questionClose">Mbyll për tani</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MODALI: SMS PËR NJË PUNONJËS ============ -->
+<div class="modal" id="smsModal" hidden role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3>Dërgo kujtesë</h3>
+    <div class="msub">Punonjësi: <b id="smsEmp">—</b></div>
+    <label for="smsTo">Numri i telefonit</label>
+    <input type="tel" id="smsTo" placeholder="+355 6X XXX XXXX">
+    <label for="smsMsg">Mesazhi</label>
+    <textarea id="smsMsg" rows="4"></textarea>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-out" id="smsClose">Mbyll</button>
+      <button type="button" class="btn btn-red" id="smsSend">Dërgo</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" role="status"></div>
 
 <script src="js/config.js"></script>
 <script src="js/sb.js"></script>
 <script src="js/demo-data.js"></script>
+<script src="js/rem-core.js"></script>
+<script src="js/reminders.js"></script>
 <script src="js/app.js"></script>
+<script src="js/reset.js"></script>
 <script>
   /* butoni "Akt Rakordimi" në kokën e detajit */
   document.getElementById('btnRakordimDetail').addEventListener('click', function () {

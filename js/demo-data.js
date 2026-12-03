@@ -24,19 +24,40 @@
     var firstThursday = new Date(Date.UTC(t.getUTCFullYear(), 0, 4));
     return 1 + Math.round(((t - firstThursday) / 86400000 - 3 + ((firstThursday.getUTCDay() + 6) % 7)) / 7);
   }
+  /* Numri i rreshtave të një tabele (dinamik — nuk supozojmë 5) */
+  function rowCount(store, which) {
+    var t = (store && store[which]) || {};
+    var c = parseInt(t.count, 10);
+    if (c > 0) return Math.min(10, c);
+    var names = t.name || {}, max = -1;
+    Object.keys(names).forEach(function (k) {
+      if (String(names[k] == null ? "" : names[k]).trim() !== "") max = Math.max(max, +k);
+    });
+    var def = which === "kpi" ? 3 : 5;
+    return Math.max(def, max + 1);
+  }
   function metricsOf(store) {
-    var total = 5, done = 0, late = 0, i;
+    var total = 0, done = 0, late = 0, work = 0, plan = 0, i, d;
+    var rowsN = rowCount(store, "week");
     var st = (store.week && store.week.status) || {};
-    for (i = 0; i < total; i++) { if (st[i] === "done") done++; if (st[i] === "late") late++; }
-    var active = 0, d, wDays = (store.week && store.week.days) || {};
+    for (i = 0; i < rowsN; i++) {
+      var s = st[i] || "plan";
+      if (s !== "na") total++;
+      if (s === "done") done++;
+      if (s === "late") late++;
+      if (s === "work") work++;
+      if (s === "plan") plan++;
+    }
+    var active = 0, wDays = (store.week && store.week.days) || {};
     for (d = 0; d < 7; d++) {
       var any = false;
-      for (i = 0; i < total; i++) if (wDays[i] && wDays[i][d]) { any = true; break; }
+      for (i = 0; i < rowsN; i++) if (wDays[i] && wDays[i][d]) { any = true; break; }
       if (any) active++;
     }
-    var checkpoints = 0, mMs = (store.month && store.month.ms) || {};
-    for (i = 0; i < 5; i++) for (d = 0; d < 4; d++) if (mMs[i] && mMs[i][d]) checkpoints++;
-    return { total: total, done: done, late: late, checkpoints: checkpoints, daysActive: active,
+    var checkpoints = 0, mN = rowCount(store, "month"), mMs = (store.month && store.month.ms) || {};
+    for (i = 0; i < mN; i++) for (d = 0; d < 4; d++) if (mMs[i] && mMs[i][d]) checkpoints++;
+    return { total: total, done: done, late: late, work: work, plan: plan, checkpoints: checkpoints, daysActive: active,
+             rows: rowsN, monthRows: mN, kpiRows: rowCount(store, "kpi"),
              pct: total ? Math.round(done / total * 100) : 0 };
   }
 
@@ -193,9 +214,35 @@
     } catch (e) { /* localStorage jo i disponueshëm — demo pa ruajtje */ }
   }
 
+  function demoPasswordFor(email) {
+    try {
+      var m = JSON.parse(localStorage.getItem("pm_demo_pw") || "{}");
+      return m[email] === undefined ? null : m[email];
+    } catch (e) { return null; }
+  }
   function signInDemo(email, password) {
-    var u = USERS.filter(function (x) { return x.email.toLowerCase() === String(email).trim().toLowerCase() && x.password === password; })[0];
-    if (!u) return null;
+    var em = String(email).trim().toLowerCase();
+    var overridden = demoPasswordFor(em);
+    if (overridden !== null) {
+      var u0 = USERS.filter(function (x) { return x.email.toLowerCase() === em; })[0];
+      if (u0 && overridden === password) {
+        var p0 = PROFILES.filter(function (x) { return x.id === u0.profileId; })[0];
+        return { demo: true, user: { id: p0.id, email: em }, profile: p0 };
+      }
+      var c0 = [];
+      try { c0 = JSON.parse(localStorage.getItem("pm_demo_custom_users") || "[]"); } catch (e) {}
+      var cu0 = c0.filter(function (x) { return x.email.toLowerCase() === em; })[0];
+      if (cu0 && overridden === password) return { demo: true, user: { id: cu0.profile.id, email: em }, profile: cu0.profile };
+      return null;
+    }
+    var u = USERS.filter(function (x) { return x.email.toLowerCase() === em && x.password === password; })[0];
+    if (!u) {
+      var custom = [];
+      try { custom = JSON.parse(localStorage.getItem("pm_demo_custom_users") || "[]"); } catch (e) {}
+      var cu = custom.filter(function (x) { return x.email.toLowerCase() === em && x.password === password; })[0];
+      if (!cu) return null;
+      return { demo: true, user: { id: cu.profile.id, email: em }, profile: cu.profile };
+    }
     var p = PROFILES.filter(function (x) { return x.id === u.profileId; })[0];
     return { demo: true, user: { id: p.id, email: u.email }, profile: p };
   }
@@ -205,6 +252,82 @@
     USERS: USERS,
     ensureSeed: ensureSeed,
     signInDemo: signInDemo,
-    mondayOf: mondayOf, fmtDMY: fmtDMY, isoWeek: isoWeek, metricsOf: metricsOf
+    mondayOf: mondayOf, fmtDMY: fmtDMY, isoWeek: isoWeek, metricsOf: metricsOf, rowCount: rowCount
+  };
+})();
+
+
+/* ============================================================
+   FAZA 2 — katalogu, regjistrimi vetë-shërbim, gjurmët (demo)
+   ============================================================ */
+(function () {
+  "use strict";
+  function readK(k, d) { try { return JSON.parse(localStorage.getItem(k) || JSON.stringify(d)); } catch (e) { return d; } }
+  function writeK(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+  var DEFAULT_LOOKUP = [
+    { category: "detyre_javore", label: "Posta bankës (dorëzimi)" },
+    { category: "detyre_javore", label: "Mbyllja e javës (raporti)" },
+    { category: "detyre_javore", label: "Rakordim i orëve / bloqe" },
+    { category: "detyre_javore", label: "Kontroll i dokumentacionit" },
+    { category: "detyre_javore", label: "Komunikim me klientët" },
+    { category: "detyre_javore", label: "Regjistrimi i akteve hyrëse" },
+    { category: "detyre_javore", label: "Arkivimi i dokumenteve" },
+    { category: "detyre_javore", label: "Dorëzimi i raporteve në afat" },
+    { category: "pune_mujore", label: "Shpërndarja e pagave" },
+    { category: "pune_mujore", label: "Qira — Skënder Peqini" },
+    { category: "pune_mujore", label: "Energji elektrike — Skënder Peqini" },
+    { category: "pune_mujore", label: "Rakordim i karburantit" },
+    { category: "pune_mujore", label: "Faturat mujore (Mireli)" },
+    { category: "kpi", label: "Fatura të regjistruara në afat" },
+    { category: "kpi", label: "Pagesa pa devijime" },
+    { category: "kpi", label: "Mbulimi i punës së planifikuar" }
+  ];
+
+  window.PM_DEMO.lookupAll = function () {
+    return DEFAULT_LOOKUP.concat(readK("pm_demo_custom_lookup", []).map(function (x) { return { category: x.category, label: x.label, custom: true }; }));
+  };
+  window.PM_DEMO.lookupAdd = function (category, label) {
+    var c = readK("pm_demo_custom_lookup", []);
+    if (!c.some(function (x) { return x.category === category && x.label === label; }) &&
+        !DEFAULT_LOOKUP.some(function (x) { return x.category === category && x.label === label; })) {
+      c.push({ category: category, label: label });
+      writeK("pm_demo_custom_lookup", c);
+    }
+  };
+  window.PM_DEMO.lookupRemove = function (category, label) {
+    writeK("pm_demo_custom_lookup", readK("pm_demo_custom_lookup", []).filter(function (x) { return !(x.category === category && x.label === label); }));
+  };
+  window.PM_DEMO.signupDemo = function (email, password, profile) {
+    var c = readK("pm_demo_custom_users", []);
+    c.push({ email: String(email).toLowerCase(), password: password, profile: profile });
+    writeK("pm_demo_custom_users", c);
+  };
+  window.PM_DEMO.customEmails = function () {
+    return readK("pm_demo_custom_users", []).map(function (u) { return u.email.toLowerCase(); });
+  };
+  window.PM_DEMO.customProfiles = function () {
+    return readK("pm_demo_custom_users", []).map(function (u) { return u.profile; });
+  };
+  window.PM_DEMO.setDemoPassword = function (email, pass) {
+    var m = readK("pm_demo_pw", {});
+    m[String(email || "").toLowerCase()] = pass;
+    writeK("pm_demo_pw", m);
+  };
+  window.PM_DEMO.setAdminCode = function (email, code) {
+    var m = readK("pm_demo_adm_codes", {});
+    m[String(email || "").toLowerCase()] = { code: String(code), until: Date.now() + 24 * 3600 * 1000 };
+    writeK("pm_demo_adm_codes", m);
+  };
+  window.PM_DEMO.checkAdminCode = function (email, code) {
+    var m = readK("pm_demo_adm_codes", {});
+    var rec = m[String(email || "").toLowerCase()];
+    return !!(rec && rec.code === String(code) && rec.until > Date.now());
+  };
+  window.PM_DEMO.auditAll = function () { return readK("pm_demo_audit", []); };
+  window.PM_DEMO.auditAdd = function (entry) {
+    var a = readK("pm_demo_audit", []);
+    a.unshift(Object.assign({ id: "audit-" + Date.now() + "-" + Math.floor(Math.random() * 1000), created_at: new Date().toISOString() }, entry));
+    writeK("pm_demo_audit", a.slice(0, 200));
   };
 })();

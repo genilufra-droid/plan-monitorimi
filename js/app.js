@@ -39,7 +39,8 @@
     store: null, reportStatus: "draft", autosaveTimer: null,
     employees: [], reports: [], rakordime: [],
     weekFilter: D.mondayOf(new Date()).toISOString().slice(0, 10),
-    selectedEmployeeId: null, tab: "javore"
+    selectedEmployeeId: null, tab: "javore",
+    signupMode: false, catalogCat: "detyre_javore", _sig: null, pollTimer: null, _rt: null
   };
   if (state.demo) D.ensureSeed();
 
@@ -53,6 +54,7 @@
     qs("#demoBox").style.display = state.demo ? "block" : "none";
   }
   function showApp() {
+    setSignupMode(false);
     qs("#loginView").hidden = true;
     qs("#appShell").hidden = false;
     qs("#modeBanner").classList.toggle("show", state.demo);
@@ -63,6 +65,7 @@
     state.view = p.role === "menaxher" ? "manager" : "employee";
     qs("#viewEmployee").hidden = state.view !== "employee";
     qs("#viewManager").hidden = state.view !== "manager";
+    if (window.PM_REM) window.PM_REM.init({ state: state, render: renderForm, persist: persistReport, toast: toast });
     if (state.view === "employee") { qs("#weekPick").value = state.weekStart; loadReport(); }
     else { qs("#mWeekPick").value = state.weekFilter; loadManager(); }
   }
@@ -80,27 +83,102 @@
       state.session = s; state.profile = rows[0]; showApp();
     } catch (e) { showLogin("Lidhja me Supabase dështoi: " + e.message); }
   }
+  function recordAudit(action, table, details) {
+    if (!state.demo) return; // modal reali: regjistrimi bëhet automatikisht në server (trigger)
+    D.auditAdd({ actor_email: (state.session && state.session.user && state.session.user.email) || "demo", action: action, table_name: table, details: details || {} });
+  }
+  function setSignupMode(on) {
+    state.signupMode = !!on;
+    qs("#tabLogin").classList.toggle("on", !state.signupMode);
+    qs("#tabSignup").classList.toggle("on", state.signupMode);
+    qs("#signupFields").hidden = !state.signupMode;
+    qs("#btnLogin").textContent = state.signupMode ? "Krijo llogarinë" : "Hyr në sistem";
+    qs("#loginErr").textContent = "";
+    var n = qs("#signupNote"); n.hidden = true; n.textContent = "";
+  }
+  qs("#tabLogin").addEventListener("click", function () { setSignupMode(false); });
+  qs("#tabSignup").addEventListener("click", function () { setSignupMode(true); });
+  function fillSuggestions() {
+    if (!D.lookupAll) return;
+    var poss = D.lookupAll().filter(function (x) { return x.category === "pozicion"; }).map(function (x) { return x.label; });
+    var secs = D.lookupAll().filter(function (x) { return x.category === "sektor"; }).map(function (x) { return x.label; });
+    qs("#posSuggest").innerHTML = poss.map(function (p) { return "<option value=\"" + esc(p) + "\">"; }).join("");
+    qs("#sectorSuggest").innerHTML = secs.map(function (p) { return "<option value=\"" + esc(p) + "\">"; }).join("");
+  }
+  fillSuggestions();
+
+  async function handleLogin(email, pass) {
+    if (state.demo) {
+      var r = D.signInDemo(email, pass);
+      if (!r) throw new Error("Kredenciale të gabuara. (punonjes@demo.al / demo123 ose menaxher@demo.al / demo123)");
+      localStorage.setItem("pm_demo_session", JSON.stringify(r));
+      state.session = r; state.profile = r.profile;
+    } else {
+      var s = await window.SB.signIn(email, pass);
+      var rows = await window.SB.rest("pm_profiles?id=eq." + encodeURIComponent(s.user.id) + "&select=*");
+      if (!rows || !rows.length) {
+        for (var i = 0; i < 3 && (!rows || !rows.length); i++) { // prit pak — profili krijohet me trigger
+          await new Promise(function (res) { setTimeout(res, 700); });
+          rows = await window.SB.rest("pm_profiles?id=eq." + encodeURIComponent(s.user.id) + "&select=*");
+        }
+      }
+      if (!rows || !rows.length) throw new Error("Profili nuk u krijua akoma — rifresko pas pak ose kërko administratorin.");
+      state.session = s; state.profile = rows[0];
+    }
+  }
+  async function handleSignup(email, pass) {
+    var fullName = qs("#fName").value.trim(), position = qs("#fPos").value.trim(), sector = qs("#fSector").value.trim();
+    if (!fullName) throw new Error("Shkruaj emrin dhe mbiemrin.");
+    if (pass.length < 6) throw new Error("Fjalëkalimi duhet të ketë të paktën 6 karaktere.");
+    if (state.demo) {
+      var em = email.trim().toLowerCase();
+      var taken = D.USERS.some(function (u) { return u.email.toLowerCase() === em; }) ||
+                  (D.customEmails ? D.customEmails() : []).some(function (x) { return x === em; });
+      if (taken) throw new Error("Ky email është i regjistruar tashmë — hyr me «Hyrje».");
+      var profile = { id: "demo-custom-" + Date.now(), full_name: fullName, position: position, sector: sector, role: "punonjes" };
+      D.signupDemo(email, pass, profile);
+      var r = { demo: true, user: { id: profile.id, email: email.toLowerCase() }, profile: profile };
+      localStorage.setItem("pm_demo_session", JSON.stringify(r));
+      state.session = r; state.profile = r.profile;
+      recordAudit("REGJISTRIM", "pm_profiles", { full_name: fullName, role: "punonjes" });
+      return "auto";
+    }
+    var body = await window.SB.signUp(email, pass, { full_name: fullName, position: position, sector: sector });
+    recordAudit("REGJISTRIM", "pm_profiles", { full_name: fullName, role: "punonjes" });
+    if (body && body.session) { // konfirmimi i emailit është i çaktivizuar — hyr direkt
+      state.session = { access_token: body.session.access_token, refresh_token: body.session.refresh_token, user: body.user };
+      try { window.SB.saveSession(state.session); } catch (e) {} // ruhet në të njëjtin çelës si signIn-i normal
+      var rows = await window.SB.rest("pm_profiles?id=eq." + encodeURIComponent(body.user.id) + "&select=*");
+      if (rows && rows.length) state.profile = rows[0];
+      else state.profile = { id: body.user.id, full_name: fullName, position: position, sector: sector, role: "punonjes" };
+      return "auto";
+    }
+    return "confirm";
+  }
   qs("#loginForm").addEventListener("submit", async function (ev) {
     ev.preventDefault();
     var email = qs("#fEmail").value, pass = qs("#fPass").value, btn = qs("#btnLogin");
     btn.disabled = true; qs("#loginErr").textContent = "";
     try {
-      if (state.demo) {
-        var r = D.signInDemo(email, pass);
-        if (!r) throw new Error("Kredenciale demo të gabuara. (punonjes@demo.al / demo123 ose menaxher@demo.al / demo123)");
-        localStorage.setItem("pm_demo_session", JSON.stringify(r));
-        state.session = r; state.profile = r.profile;
+      if (state.signupMode) {
+        var res = await handleSignup(email, pass);
+        if (res === "auto") { showApp(); }
+        else {
+          var n = qs("#signupNote");
+          n.textContent = "✓ Llogaria u krijua! Kontrollo email-in (dhe dosjen Spam) për të konfirmuar llogarinë, pastaj hyr me «Hyrje».";
+          n.hidden = false; setSignupMode(false);
+        }
       } else {
-        var s = await window.SB.signIn(email, pass);
-        var rows = await window.SB.rest("pm_profiles?id=eq." + encodeURIComponent(s.user.id) + "&select=*");
-        if (!rows || !rows.length) throw new Error("Profili nuk ekziston në pm_profiles — kërko administratorin.");
-        state.session = s; state.profile = rows[0];
+        await handleLogin(email, pass);
+        showApp();
       }
-      showApp();
     } catch (e) { qs("#loginErr").textContent = e.message; }
     btn.disabled = false;
   });
+  var _bell = qs("#btnBell");
+  if (_bell) _bell.addEventListener("click", function () { if (window.PM_REM) window.PM_REM.openQuestions(); });
   qs("#btnLogout").addEventListener("click", async function () {
+    clearInterval(state.pollTimer); stopManagerRealtime();
     if (state.demo) localStorage.removeItem("pm_demo_session"); else await window.SB.signOut();
     state.session = null; state.profile = null; showLogin();
   });
@@ -123,7 +201,25 @@
     var rows = await window.SB.rest("pm_reports?employee_id=eq." + encodeURIComponent(employeeId) + "&week_start=eq." + encodeURIComponent(weekStart) + "&select=*");
     return rows && rows[0] ? rows[0] : null;
   }
+  /* Emrat e parazgjedhur (5 detyra / 5 punë / 3 KPI) bëhen pjesë e
+     të dhënave — kështu mbikëqyrësi dhe menaxheri i shohin si detyra reale. */
+  function materializeNames() {
+    var s = state.store;
+    ["week", "month", "kpi"].forEach(function (w) {
+      var defs = w === "week" ? BASE_TASKS.map(function (x) { return x.name; })
+        : w === "month" ? MONTH_DEFAULT
+        : KPI_DEFAULT.map(function (x) { return x.name; });
+      s[w] = s[w] || {};
+      s[w].name = s[w].name || {};
+      var n = D.rowCount(s, w);
+      for (var i = 0; i < n; i++) {
+        if (s[w].name[i] === undefined && defs[i]) s[w].name[i] = defs[i];
+      }
+    });
+  }
+
   async function persistReport(status, silent) {
+    if (state.store) materializeNames();
     var m = D.metricsOf(state.store);
     var weekNo = parseInt((state.store.texts && state.store.texts["m-java"]) || "0", 10) || null;
     var periudha = (state.store.texts && state.store.texts["m-periudha"]) || "";
@@ -145,6 +241,7 @@
         await window.SB.rest("pm_reports?on_conflict=employee_id,week_start", { method: "POST", body: payload, prefer: "resolution=merge-duplicates,return=representation" });
       }
       state.reportStatus = status;
+      if (!silent) recordAudit(status === "derguar" ? "DËRGOI RAPORTIN" : "RUAJTI RAPORTIN", "pm_reports", { week_start: state.weekStart, status: status });
       var stEl = qs("#saveStatus");
       stEl.textContent = status === "derguar" ? "✓ Raporti u dërgua" : "✓ Draft i ruajtur";
       stEl.className = "status ok";
@@ -179,29 +276,102 @@
   }
   function parseNum(v) { var m = String(v).replace(",", ".").match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : NaN; }
 
+  /* ============================================================
+     RRESHTAT DINAMIKË — ＋ Shto / ✕ Fshi (deri 10 rreshta)
+     ============================================================ */
+  var ROW_MAX = 10;
+  function rowCount(which) { return D.rowCount(state.store, which); }
+  function isLocked() { return state.reportStatus === "derguar"; }
+  function compactMap(map, idx) {
+    var out = {};
+    Object.keys(map || {}).forEach(function (k) {
+      var i = +k;
+      if (isNaN(i) || i === idx) return;
+      out[i > idx ? i - 1 : i] = map[k];
+    });
+    return out;
+  }
+  function deleteRow(which, idx) {
+    if (isLocked()) { toast("Raporti është dërguar — nuk mund të fshihen rreshta."); return; }
+    if (!confirm("Të fshihet rreshti " + (idx + 1) + "? Veprimi nuk kthehet mbrapsht.")) return;
+    materializeNames();
+    var t = state.store[which], n = rowCount(which);
+    ["name", "prio", "status", "days", "notes", "ms", "target", "actual", "comments"].forEach(function (k) {
+      if (t[k]) t[k] = compactMap(t[k], idx);
+    });
+    t.count = Math.max(1, n - 1);
+    renderForm(); scheduleAutosave();
+    toast("Rreshti u fshi — rreshtat pas tij u zhvendosën saktë.");
+  }
+  function addRow(which) {
+    if (isLocked()) { toast("Raporti është dërguar — nuk mund të shtohen rreshta."); return; }
+    var t = state.store[which], n = rowCount(which);
+    if (n >= ROW_MAX) { toast("Maksimumi " + ROW_MAX + " rreshta për këtë tabelë."); return; }
+    if (n > 0) {
+      var defs = which === "week" ? BASE_TASKS.map(function (x) { return x.name; })
+        : which === "month" ? MONTH_DEFAULT
+        : KPI_DEFAULT.map(function (x) { return x.name; });
+      var raw = t.name && t.name[n - 1] != null ? t.name[n - 1] : defs[n - 1];
+      if (!String(raw == null ? "" : raw).trim()) {
+        toast("Plotëso emrin e rreshtit të fundit para se të shtosh një të re."); return;
+      }
+    }
+    t.count = n + 1;
+    renderForm(); scheduleAutosave();
+    var tbl = which === "week" ? "#tblWeek" : which === "month" ? "#tblMonth" : "#tblKpi";
+    var cell = qs(tbl + " tbody tr:last-child .taskcell");
+    if (cell) { cell.focus(); }
+    toast("Rresht i re u shtua — shkruaj emrin.");
+  }
+  function bindAddButtons() {
+    [["#btnAddWeek", "week"], ["#btnAddMonth", "month"], ["#btnAddKpi", "kpi"]].forEach(function (pair) {
+      var b = qs(pair[0]);
+      if (!b || b._bound) return;
+      b._bound = true;
+      b.addEventListener("click", function () { addRow(pair[1]); });
+    });
+  }
+  function updateRowHints() {
+    if (!state.store) return;
+    var locked = isLocked();
+    [["#btnAddWeek", "#hintWeek", "week"], ["#btnAddMonth", "#hintMonth", "month"], ["#btnAddKpi", "#hintKpi", "kpi"]].forEach(function (x) {
+      var b = qs(x[0]), h = qs(x[1]);
+      if (!b) return;
+      b.disabled = locked || rowCount(x[2]) >= ROW_MAX;
+      if (h) h.textContent = locked ? "Raporti u dërgua — vetëm lexim" : rowCount(x[2]) + "/" + ROW_MAX + " rreshta";
+    });
+  }
+
   function renderForm() {
     var store = state.store;
-    // A — detyrat javore
+    var locked = isLocked();
+    bindAddButtons();
+
+    // A — detyrat javore (numri i rreshtave është dinamik)
     var tbodyW = qs("#tblWeek tbody"); tbodyW.innerHTML = "";
-    BASE_TASKS.forEach(function (t, i) {
+    var nW = rowCount("week");
+    for (var iw = 0; iw < nW; iw++) (function (i) {
+      var base = BASE_TASKS[i] || { name: "", prio: "mes" };
       var tr = el("tr");
       tr.appendChild(el("td", "nr", String(i + 1)));
-      var name = el("span", "taskcell"); name.setAttribute("contenteditable", "true");
-      name.textContent = (store.week.name && store.week.name[i] !== undefined) ? store.week.name[i] : t.name;
-      name.addEventListener("input", function () { store.week.name[i] = name.textContent; scheduleAutosave(); });
+      var name = el("span", "taskcell");
+      if (!locked) name.setAttribute("contenteditable", "true");
+      name.textContent = (store.week.name && store.week.name[i] !== undefined) ? store.week.name[i] : base.name;
+      name.addEventListener("input", function () { store.week.name = store.week.name || {}; store.week.name[i] = name.textContent; scheduleAutosave(); });
       var nameTd = el("td"); nameTd.appendChild(name); tr.appendChild(nameTd);
-      var prioCur = (store.week.prio && store.week.prio[i]) || t.prio;
+      var prioCur = (store.week.prio && store.week.prio[i]) || base.prio;
       var prioTd = el("td");
-      prioTd.appendChild(makeChip(PRIO, prioCur, function (v) { store.week.prio[i] = v; scheduleAutosave(); }).wrap); tr.appendChild(prioTd);
+      prioTd.appendChild(makeChip(PRIO, prioCur, function (v) { store.week.prio = store.week.prio || {}; store.week.prio[i] = v; scheduleAutosave(); }).wrap); tr.appendChild(prioTd);
       var stCur = (store.week.status && store.week.status[i]) || "plan";
       var stTd = el("td");
-      stTd.appendChild(makeChip(STAT, stCur, function (v) { store.week.status[i] = v; scheduleAutosave(); refreshStats(); }).wrap); tr.appendChild(stTd);
+      stTd.appendChild(makeChip(STAT, stCur, function (v) { store.week.status = store.week.status || {}; store.week.status[i] = v; scheduleAutosave(); refreshStats(); }).wrap); tr.appendChild(stTd);
       for (var d = 0; d < 7; d++) (function (dayIdx) {
         var td = el("td", "c");
         var chk = el("button", "chk"); chk.setAttribute("type", "button");
         var on = !!(store.week.days[i] && store.week.days[i][dayIdx]);
         if (on) chk.classList.add("on");
         chk.addEventListener("click", function () {
+          if (locked) { toast("Raporti është dërguar — nuk mund të ndryshohet."); return; }
           store.week.days[i] = store.week.days[i] || {};
           var now = !chk.classList.contains("on");
           chk.classList.toggle("on", now);
@@ -210,20 +380,32 @@
         });
         td.appendChild(chk); tr.appendChild(td);
       })(d);
-      var note = el("span", "notecell"); note.setAttribute("contenteditable", "true");
+      var note = el("span", "notecell");
+      if (!locked) note.setAttribute("contenteditable", "true");
       note.textContent = (store.week.notes && store.week.notes[i]) || "";
-      note.addEventListener("input", function () { store.week.notes[i] = note.textContent; scheduleAutosave(); });
+      note.addEventListener("input", function () { store.week.notes = store.week.notes || {}; store.week.notes[i] = note.textContent; scheduleAutosave(); });
       var noteTd = el("td"); noteTd.appendChild(note); tr.appendChild(noteTd);
+      var delTd = el("td", "c delcell");
+      if (!locked) {
+        var del = el("button", "rowdel", "✕");
+        del.type = "button"; del.title = "Fshi këtë rresht";
+        del.addEventListener("click", function () { deleteRow("week", i); });
+        delTd.appendChild(del);
+      }
+      tr.appendChild(delTd);
       tbodyW.appendChild(tr);
-    });
+    })(iw);
+
     // B — punët mujore
     var tbodyM = qs("#tblMonth tbody"); tbodyM.innerHTML = "";
-    MONTH_DEFAULT.forEach(function (t, i) {
+    var nM = rowCount("month");
+    for (var im = 0; im < nM; im++) (function (i) {
       var tr = el("tr");
       tr.appendChild(el("td", "nr", String(i + 1)));
-      var name = el("span", "taskcell"); name.setAttribute("contenteditable", "true");
-      name.textContent = (store.month.name && store.month.name[i] !== undefined) ? store.month.name[i] : t;
-      name.addEventListener("input", function () { store.month.name[i] = name.textContent; scheduleAutosave(); });
+      var name = el("span", "taskcell");
+      if (!locked) name.setAttribute("contenteditable", "true");
+      name.textContent = (store.month.name && store.month.name[i] !== undefined) ? store.month.name[i] : (MONTH_DEFAULT[i] || "");
+      name.addEventListener("input", function () { store.month.name = store.month.name || {}; store.month.name[i] = name.textContent; scheduleAutosave(); });
       var nameTd = el("td"); nameTd.appendChild(name); tr.appendChild(nameTd);
       for (var w = 0; w < 4; w++) (function (weekIdx) {
         var td = el("td", "c");
@@ -231,6 +413,7 @@
         var on = !!(store.month.ms[i] && store.month.ms[i][weekIdx]);
         ms.textContent = on ? "✓" : "✓ / —"; if (on) ms.classList.add("on");
         ms.addEventListener("click", function () {
+          if (locked) { toast("Raporti është dërguar — nuk mund të ndryshohet."); return; }
           store.month.ms[i] = store.month.ms[i] || {};
           var now = !ms.classList.contains("on");
           ms.classList.toggle("on", now); ms.textContent = now ? "✓" : "✓ / —";
@@ -240,37 +423,62 @@
         td.appendChild(ms); tr.appendChild(td);
       })(w);
       var stTd = el("td");
-      stTd.appendChild(makeChip(STAT, (store.month.status && store.month.status[i]) || "plan", function (v) { store.month.status[i] = v; scheduleAutosave(); }).wrap); tr.appendChild(stTd);
-      var note = el("span", "notecell"); note.setAttribute("contenteditable", "true");
+      stTd.appendChild(makeChip(STAT, (store.month.status && store.month.status[i]) || "plan", function (v) { store.month.status = store.month.status || {}; store.month.status[i] = v; scheduleAutosave(); }).wrap); tr.appendChild(stTd);
+      var note = el("span", "notecell");
+      if (!locked) note.setAttribute("contenteditable", "true");
       note.textContent = (store.month.notes && store.month.notes[i]) || "";
-      note.addEventListener("input", function () { store.month.notes[i] = note.textContent; scheduleAutosave(); });
+      note.addEventListener("input", function () { store.month.notes = store.month.notes || {}; store.month.notes[i] = note.textContent; scheduleAutosave(); });
       var noteTd = el("td"); noteTd.appendChild(note); tr.appendChild(noteTd);
+      var delTd = el("td", "c delcell");
+      if (!locked) {
+        var del = el("button", "rowdel", "✕");
+        del.type = "button"; del.title = "Fshi këtë rresht";
+        del.addEventListener("click", function () { deleteRow("month", i); });
+        delTd.appendChild(del);
+      }
+      tr.appendChild(delTd);
       tbodyM.appendChild(tr);
-    });
+    })(im);
+
     // C — KPI
     var tbodyK = qs("#tblKpi tbody"); tbodyK.innerHTML = "";
-    KPI_DEFAULT.forEach(function (t, i) {
+    var nK = rowCount("kpi");
+    for (var ik = 0; ik < nK; ik++) (function (i) {
+      var base = KPI_DEFAULT[i] || { name: "", target: "" };
       var tr = el("tr");
       tr.appendChild(el("td", "nr", String(i + 1)));
-      var name = el("span", "taskcell"); name.setAttribute("contenteditable", "true");
-      name.textContent = (store.kpi.name && store.kpi.name[i] !== undefined) ? store.kpi.name[i] : t.name;
-      name.addEventListener("input", function () { store.kpi.name[i] = name.textContent; scheduleAutosave(); });
+      var name = el("span", "taskcell");
+      if (!locked) name.setAttribute("contenteditable", "true");
+      name.textContent = (store.kpi.name && store.kpi.name[i] !== undefined) ? store.kpi.name[i] : base.name;
+      name.addEventListener("input", function () { store.kpi.name = store.kpi.name || {}; store.kpi.name[i] = name.textContent; scheduleAutosave(); });
       var nameTd = el("td"); nameTd.appendChild(name); tr.appendChild(nameTd);
       var tgt = document.createElement("input"); tgt.type = "text"; tgt.className = "num";
-      tgt.value = (store.kpi.target && store.kpi.target[i] !== undefined) ? store.kpi.target[i] : t.target;
+      tgt.disabled = locked;
+      tgt.value = (store.kpi.target && store.kpi.target[i] !== undefined) ? store.kpi.target[i] : base.target;
       var tgtTd = el("td", "c"); tgtTd.appendChild(tgt); tr.appendChild(tgtTd);
       var ach = document.createElement("input"); ach.type = "text"; ach.className = "num";
+      ach.disabled = locked;
       ach.value = (store.kpi.actual && store.kpi.actual[i] !== undefined) ? store.kpi.actual[i] : "";
       var achTd = el("td", "c"); achTd.appendChild(ach); tr.appendChild(achTd);
       var pctTd = el("td", "c pctcell", "—"); pctTd.setAttribute("data-pct", i); tr.appendChild(pctTd);
       var stTd = el("td");
-      stTd.appendChild(makeChip(STAT, (store.kpi.status && store.kpi.status[i]) || "plan", function (v) { store.kpi.status[i] = v; scheduleAutosave(); }).wrap); tr.appendChild(stTd);
-      var com = el("span", "notecell"); com.setAttribute("contenteditable", "true");
+      stTd.appendChild(makeChip(STAT, (store.kpi.status && store.kpi.status[i]) || "plan", function (v) { store.kpi.status = store.kpi.status || {}; store.kpi.status[i] = v; scheduleAutosave(); }).wrap); tr.appendChild(stTd);
+      var com = el("span", "notecell");
+      if (!locked) com.setAttribute("contenteditable", "true");
       com.textContent = (store.kpi.comments && store.kpi.comments[i]) || "";
-      com.addEventListener("input", function () { store.kpi.comments[i] = com.textContent; scheduleAutosave(); });
+      com.addEventListener("input", function () { store.kpi.comments = store.kpi.comments || {}; store.kpi.comments[i] = com.textContent; scheduleAutosave(); });
       var comTd = el("td"); comTd.appendChild(com); tr.appendChild(comTd);
+      var delTd = el("td", "c delcell");
+      if (!locked) {
+        var del = el("button", "rowdel", "✕");
+        del.type = "button"; del.title = "Fshi këtë tregues";
+        del.addEventListener("click", function () { deleteRow("kpi", i); });
+        delTd.appendChild(del);
+      }
+      tr.appendChild(delTd);
       tbodyK.appendChild(tr);
       function recalc() {
+        store.kpi.target = store.kpi.target || {}; store.kpi.actual = store.kpi.actual || {};
         store.kpi.target[i] = tgt.value; store.kpi.actual[i] = ach.value;
         var s = parseNum(tgt.value), a = parseNum(ach.value);
         pctTd.textContent = "—"; pctTd.className = "c pctcell";
@@ -281,7 +489,8 @@
         scheduleAutosave();
       }
       tgt.addEventListener("input", recalc); ach.addEventListener("input", recalc);
-    });
+    })(ik);
+
     // tekste statike (meta + D + E)
     qsa("[data-key]", qs("#viewEmployee")).forEach(function (node) {
       var k = node.getAttribute("data-key");
@@ -291,6 +500,7 @@
       node.addEventListener("input", node._h);
     });
     refreshStats();
+    updateRowHints();
   }
   function refreshStats() {
     var store = state.store; if (!store) return;
@@ -300,7 +510,7 @@
     qs("#tileDone").textContent = m.done + "/" + m.total;
     qs("#tileDonePct").textContent = m.pct + "% e realizuar";
     qs("#tileDays").textContent = m.daysActive + "/7";
-    qs("#tileCheckpoints").textContent = m.checkpoints + "/20";
+    qs("#tileCheckpoints").textContent = m.checkpoints + "/" + ((m.monthRows || 5) * 4);
     qs("#tileLate").textContent = String(m.late);
     qsa("#tblKpi tbody tr").forEach(function (tr) {
       var inputs = tr.querySelectorAll("input.num");
@@ -313,11 +523,43 @@
       }
     });
   }
+  /* Mbrojtja nga harresa: detyrat e pa kryer të javës së kaluar
+     kopjohen në javën e re me prefiks ↻ (një herë, max 10 rreshta). */
+  async function carryOverUnfinished() {
+    var curMonday = D.mondayOf(new Date()).toISOString().slice(0, 10);
+    if (state.weekStart !== curMonday) return;
+    var prev = new Date(state.weekStart + "T00:00:00"); prev.setDate(prev.getDate() - 7);
+    try {
+      var rec = await fetchReport(state.profile.id, prev.toISOString().slice(0, 10));
+      if (!rec || !rec.data) return;
+      var src = rec.data, status = (src.week && src.week.status) || {}, names = (src.week && src.week.name) || {};
+      var pending = [], n = D.rowCount(src, "week");
+      for (var i = 0; i < n; i++) {
+        var s = status[i] || "plan";
+        if (s === "done" || s === "na") continue;
+        var nm = String(names[i] == null ? "" : names[i]).trim();
+        if (!nm) continue;
+        pending.push(nm);
+      }
+      if (!pending.length) return;
+      var base = rowCount("week");
+      var take = Math.min(pending.length, ROW_MAX - base);
+      if (take <= 0) return;
+      state.store.week.name = state.store.week.name || {};
+      state.store.week.count = base + take;
+      for (var k = 0; k < take; k++) state.store.week.name[base + k] = "↻ " + pending[k];
+      renderForm();
+      await persistReport("draft", true);
+      toast(take + " detyra të pa kryer u kopjuan nga java e kaluar (↻).");
+    } catch (e) { /* pa javë paraprake — asgjë për të kopjuar */ }
+  }
+
   async function loadReport() {
     var statusEl = qs("#saveStatus"); statusEl.textContent = "Duke ngarkuar…"; statusEl.className = "status";
     qs("#docList").innerHTML = "";
     try {
       var rec = await fetchReport(state.profile.id, state.weekStart);
+      state._isNewReport = !rec;
       if (rec) { state.store = rec.data; state.reportStatus = rec.status || "derguar"; }
       else {
         state.store = emptyStore(); state.reportStatus = "draft";
@@ -328,6 +570,8 @@
       statusEl.className = "status " + (state.reportStatus === "derguar" ? "ok" : "draft");
       renderForm();
       loadDocs();
+      if (state._isNewReport) carryOverUnfinished();
+      if (window.PM_REM) window.PM_REM.onEmployeeLoaded();
     } catch (e) { statusEl.textContent = "Ngarkimi dështoi: " + e.message; statusEl.className = "status draft"; }
   }
   qs("#weekPick").addEventListener("change", function () { state.weekStart = this.value; loadReport(); });
@@ -367,11 +611,143 @@
         await window.SB.upload("pm-documents", path, f);
         await window.SB.rest("pm_documents", { method: "POST", body: { employee_id: state.profile.id, week_start: state.weekStart, name: f.name, storage_path: path, size: Math.round(f.size / 1024) + " KB" }, prefer: "return=representation" });
       }
+      recordAudit("NGARKOI DOKUMENTIN", "pm_documents", { name: f.name, week_start: state.weekStart });
       toast("Dokumenti u ngarkua."); loadDocs();
     } catch (e) { toast("Ngarkimi dështoi: " + e.message); }
     this.value = "";
   });
 
+
+
+  /* ============================================================
+     FAZA 2 — Kopjo javën paraprake · Katalogu · Gjurmët
+     ============================================================ */
+  qs("#btnCopyPrev").addEventListener("click", async function () {
+    var btn = this; btn.disabled = true;
+    try {
+      var prev = new Date(state.weekStart + "T00:00:00"); prev.setDate(prev.getDate() - 7);
+      var rec = await fetchReport(state.profile.id, prev.toISOString().slice(0, 10));
+      if (!rec || !rec.data) { toast("Nuk u gjet asnjë raport për javën paraprake."); return; }
+      var d = JSON.parse(JSON.stringify(rec.data));
+      d.week = d.week || {}; d.month = d.month || {}; d.kpi = d.kpi || {}; d.texts = d.texts || {};
+      d.week.days = {}; Object.keys(d.week.status || {}).forEach(function (i) { d.week.status[i] = "plan"; });
+      d.month.ms = {}; Object.keys(d.month.status || {}).forEach(function (i) { d.month.status[i] = "plan"; });
+      d.kpi.actual = {}; Object.keys(d.kpi.status || {}).forEach(function (i) { d.kpi.status[i] = "plan"; });
+      d.kpi.comments = {};
+      var ws = new Date(state.weekStart + "T00:00:00"), we = new Date(ws); we.setDate(ws.getDate() + 6);
+      d.texts["m-java"] = String(D.isoWeek(ws));
+      d.texts["m-periudha"] = D.fmtDMY(ws) + " – " + D.fmtDMY(we);
+      d.texts["e-data-1"] = D.fmtDMY(we);
+      state.store = d; state.reportStatus = "draft";
+      renderForm(); scheduleAutosave();
+      toast("Modeli i javës paraprake u ngarkua — shëno kryerjet dhe dërgo.");
+    } catch (e) { toast("Gabim: " + e.message); }
+    btn.disabled = false;
+  });
+
+  /* ---------- katalogu ---------- */
+  var CAT_LABEL = { detyre_javore: "Detyra javore", pune_mujore: "Punë mujore", kpi: "KPI" };
+  async function catalogFetch() {
+    if (state.demo) return D.lookupAll();
+    try { return await window.SB.rest("pm_lookup?select=category,label&order=label.asc") || []; } catch (e) { return []; }
+  }
+  async function openCatalog() {
+    qs("#catalogModal").hidden = false;
+    renderCatalogTabs();
+    await renderCatalogList();
+  }
+  function closeCatalog() { qs("#catalogModal").hidden = true; }
+  function renderCatalogTabs() {
+    qsa("#catalogTabs .tab").forEach(function (t) { t.classList.toggle("on", t.getAttribute("data-cat") === state.catalogCat); });
+  }
+  async function renderCatalogList() {
+    var box = qs("#catalogList");
+    box.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:8px">Duke ngarkuar…</div>';
+    var all = await catalogFetch();
+    var items = all.filter(function (x) { return x.category === state.catalogCat; });
+    var isMgr = state.profile && state.profile.role === "menaxher";
+    box.innerHTML = items.length ? items.map(function (x) {
+      return '<div class="catalog-item"><span>' + esc(x.label) + '</span><span style="display:flex;gap:6px">' +
+        '<button class="mini-btn" data-add="' + esc(x.label) + '">＋ Te forma</button>' +
+        (isMgr ? '<button class="mini-btn" data-del="' + esc(x.label) + '" title="Fshi nga katalogu (vetëm menaxheri)">✕</button>' : '') +
+        '</span></div>';
+    }).join("") : '<div class="catalog-empty">Asnjë zë ende në këtë kategori — shtoji të parin ↑</div>';
+    qsa("[data-add]", box).forEach(function (b) { b.addEventListener("click", function () { catalogInsert(b.getAttribute("data-add")); }); });
+    qsa("[data-del]", box).forEach(function (b) { b.addEventListener("click", async function () {
+      var label = b.getAttribute("data-del");
+      if (state.demo) D.lookupRemove(state.catalogCat, label);
+      else await window.SB.rest("pm_lookup?category=eq." + encodeURIComponent(state.catalogCat) + "&label=eq." + encodeURIComponent(label), { method: "DELETE" });
+      renderCatalogList();
+    }); });
+  }
+  function catalogInsert(label) {
+    var st = state.store, cat = state.catalogCat, placed = -1, i;
+    function firstEmpty(mapObj) {
+      for (i = 0; i < 5; i++) if (mapObj[i] === undefined || mapObj[i] === "") return i;
+      return -1;
+    }
+    if (cat === "detyre_javore") {
+      placed = firstEmpty(st.week.name || {});
+      if (placed < 0) { toast("Tabela javore është plot (5 detyra)."); return; }
+      st.week.name = st.week.name || {}; st.week.name[placed] = label;
+    } else if (cat === "pune_mujore") {
+      placed = firstEmpty(st.month.name || {});
+      if (placed < 0) { toast("Tabela mujore është plot (5 punë)."); return; }
+      st.month.name = st.month.name || {}; st.month.name[placed] = label;
+    } else {
+      placed = firstEmpty(st.kpi.name || {});
+      if (placed < 0) { toast("Tabela KPI është plot (3 tregues)."); return; }
+      st.kpi.name = st.kpi.name || {}; st.kpi.name[placed] = label;
+    }
+    renderForm(); scheduleAutosave();
+    toast("«" + label + "» u shtua te forma.");
+  }
+  qs("#btnCatalog").addEventListener("click", openCatalog);
+  qs("#catalogClose").addEventListener("click", closeCatalog);
+  qs("#catalogModal").addEventListener("click", function (ev) { if (ev.target === this) closeCatalog(); });
+  qsa("#catalogTabs .tab").forEach(function (t) { t.addEventListener("click", function () { state.catalogCat = t.getAttribute("data-cat"); renderCatalogTabs(); renderCatalogList(); }); });
+  qs("#catalogAddBtn").addEventListener("click", async function () {
+    var inp = qs("#catalogNew"), label = inp.value.trim();
+    if (label.length < 3) { toast("Shkruaj të paktën 3 karaktere."); return; }
+    try {
+      if (state.demo) D.lookupAdd(state.catalogCat, label);
+      else await window.SB.rest("pm_lookup", { method: "POST", body: { category: state.catalogCat, label: label }, prefer: "return=representation" });
+      recordAudit("SHTOI", "pm_lookup", { label: label, category: state.catalogCat });
+      inp.value = ""; renderCatalogList();
+      toast("U shtua te katalogu.");
+    } catch (e) { toast("Gabim: " + e.message); }
+  });
+  qs("#catalogNew").addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); qs("#catalogAddBtn").click(); } });
+
+  /* ---------- gjurmët (audit) ---------- */
+  var TBL_LABEL = { pm_reports: "Raporti", pm_rakordime: "Akti i rakordimit", pm_documents: "Dokumenti", pm_profiles: "Profili", pm_lookup: "Katalogu" };
+  var ACT_LABEL = { INSERT: "Shtoi", UPDATE: "Ndryshoi", DELETE: "Fshiu" };
+  function fmtAuditTime(t) { try { return new Date(t).toLocaleString("sq-AL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }); } catch (e) { return t; } }
+  function fmtAuditDetails(d) {
+    if (!d) return "—";
+    return Object.keys(d).filter(function (k) { return d[k] !== null && d[k] !== ""; }).map(function (k) { return k + ": " + d[k]; }).join(" · ");
+  }
+  async function loadAudit() {
+    var tbody = qs("#auditTableBody");
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px">Duke ngarkuar…</td></tr>';
+    var rows = [];
+    try {
+      if (state.demo) rows = D.auditAll();
+      else rows = await window.SB.rest("pm_audit_log?select=*&order=created_at.desc&limit=100") || [];
+    } catch (e) { rows = []; }
+    qs("#auditCount").textContent = rows.length ? "(" + rows.length + ")" : "";
+    tbody.innerHTML = rows.length ? rows.map(function (r) {
+      return "<tr><td style='white-space:nowrap'>" + fmtAuditTime(r.created_at) + "</td><td>" + esc(r.actor_email || "sistemi") +
+        "</td><td><b>" + esc(ACT_LABEL[r.action] || r.action) + "</b></td><td>" + esc(TBL_LABEL[r.table_name] || r.table_name) +
+        "</td><td>" + esc(fmtAuditDetails(r.details)) + "</td></tr>";
+    }).join("") : '<tr><td colspan="5" style="color:var(--muted);padding:16px;text-align:center">Ende asnjë gjurmë e regjistruar.</td></tr>';
+  }
+  async function toggleAudit() {
+    var panel = qs("#auditPanel");
+    panel.hidden = !panel.hidden ? true : false;
+    if (!panel.hidden) await loadAudit();
+  }
+  qs("#btnAuditToggle").addEventListener("click", function () { toggleAudit(); });
 
   /* ============================================================
      MENAXHERI — dashboard, raporte ditore/javore/mujore,
@@ -389,13 +765,59 @@
     return map[status] || '<span class="badge b-mungon">Mungon</span>';
   }
 
+  function managerSignature() {
+    return state.reports.map(function (r) { return r.id + "|" + r.status + "|" + (r.updated_at || r.created_at || "") + "|" + ((r.metrics ? r.metrics.pct : r.week_pct) || 0); }).sort().join("~");
+  }
+  /* Rifreskim i qetë pa mbyllur panelin e detajeve — për live/poll */
+  async function refreshManagerData(source) {
+    if (state.view !== "manager") return false;
+    try {
+      var fresh;
+      if (state.demo) { fresh = demoReports(); state.rakordime = demoRakordime(); }
+      else fresh = await window.SB.rest("pm_reports?select=*&order=week_start.desc") || [];
+      var sig = fresh.map(function (r) { return r.id + "|" + r.status + "|" + (r.updated_at || r.created_at || "") + "|" + ((r.metrics ? r.metrics.pct : r.week_pct) || 0); }).sort().join("~");
+      if (sig === state._sig) return false;
+      state._sig = sig; state.reports = fresh;
+      if (!state.demo) { try { state.rakordime = await window.SB.rest("pm_rakordime?select=*&order=created_at.desc") || state.rakordime; } catch (e) {} }
+      renderOverview(); renderEmployeeTable();
+      if (!qs("#detailPanel").hidden) renderDetail();
+      if (!qs("#auditPanel").hidden) loadAudit();
+      toast(source === "live" ? "Të dhënat u azhurnuan nga serveri (live)." : "Të dhënat u azhurnuan nga serveri.");
+      return true;
+    } catch (e) { return false; }
+  }
+  var _rtTimer = null;
+  function startManagerRealtime() {
+    if (state.demo || !window.SB.realtime) return; // modi demo — mbetet vetëm polling-u
+    stopManagerRealtime();
+    state._rt = window.SB.realtime("plan-monitorimi", ["pm_reports", "pm_rakordime", "pm_audit_log"], function () {
+      clearTimeout(_rtTimer);
+      _rtTimer = setTimeout(function () {
+        if (state.view !== "manager") return;
+        refreshManagerData("live"); // rifreskon edhe gjurmët nëse paneli është hapur
+      }, 800); // debounce — një tufë ndryshimesh = një rifreskim
+    });
+  }
+  function stopManagerRealtime() {
+    clearTimeout(_rtTimer);
+    if (state._rt) { try { state._rt.close(); } catch (e) {} state._rt = null; }
+  }
+  function startManagerPolling() {
+    clearInterval(state.pollTimer);
+    state._sig = managerSignature();
+    state.pollTimer = setInterval(function () {
+      if (document.hidden || state.view !== "manager") return;
+      refreshManagerData("poll");
+    }, 25000); // rrjet sigurie — realtime është mekanizmi kryesor
+    startManagerRealtime();
+  }
   async function loadManager() {
     var grid = qs("#empTableBody");
     grid.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:22px">Duke ngarkuar…</td></tr>';
     qs("#detailPanel").hidden = true;
     try {
       if (state.demo) {
-        state.employees = D.PROFILES.filter(function (p) { return p.role === "punonjes"; });
+        state.employees = D.PROFILES.filter(function (p) { return p.role === "punonjes"; }).concat((D.customProfiles ? D.customProfiles() : []).filter(function (p) { return p.role === "punonjes"; }));
         state.reports = demoReports();
         state.rakordime = demoRakordime();
       } else {
@@ -408,6 +830,8 @@
       }
       renderOverview();
       renderEmployeeTable();
+      startManagerPolling();
+      if (window.PM_REM) window.PM_REM.onManagerLoaded();
     } catch (e) {
       grid.innerHTML = '<tr><td colspan="8" style="color:var(--red);padding:18px">Gabim gjatë ngarkimit: ' + esc(e.message) + '</td></tr>';
     }
@@ -673,9 +1097,19 @@
         await window.SB.rest("pm_rakordime", { method: "POST", body: { employee_id: p.employee.id, report_id: p.report.id, manager_id: state.profile.id, period: a.period, score: Number(a.score), decision: a.decision, conclusion: a.conclusion, acknowledgment: a.ack, findings: qs("#rkFindings").value.trim(), documents_checked: qs("#rkDocs").value.trim() }, prefer: "return=representation" });
         var rows = await window.SB.rest("pm_rakordime?select=*&order=created_at.desc"); state.rakordime = rows || [];
       }
+      recordAudit("RUAJTI AKTIN", "pm_rakordime", { period: a.period, score: a.score, decision: a.decision, employee_id: p.employee.id });
       toast("Akti i rakordimit u ruajt."); qs("#rakordimModal").hidden = true; renderDetail();
     } catch (e) { toast("Ruajtja e aktit dështoi: " + e.message); }
   });
+
+  (function hashHooks() {
+    var h = location.hash;
+    if (h === "#regjistrim") setSignupMode(true);
+    setTimeout(function () {
+      if (h === "#gjurmet" && state.view === "manager") { var p = qs("#auditPanel"); if (p.hidden) toggleAudit(); }
+      else if (h === "#katalogu" && state.view === "employee") openCatalog();
+    }, 600);
+  })();
 
   window.PM_APP = {
     openRakordimForSelection: function () {

@@ -104,10 +104,116 @@
     return base() + "/storage/v1" + body.signedURL;
   }
 
+  /* ---------- Rivendosja e fjalëkalimit (GoTrue) ---------- */
+  async function recover(email) {
+    var res = await fetch(base() + "/auth/v1/recover", {
+      method: "POST", headers: authHeaders(null), body: JSON.stringify({ email: email })
+    });
+    if (!res.ok) {
+      var b = await res.json().catch(function () { return {}; });
+      throw new Error(b.msg || b.error_description || ("Email-i nuk u dërgua (" + res.status + ")"));
+    }
+    return true;
+  }
+  async function sendOtp(email) {
+    var res = await fetch(base() + "/auth/v1/otp", {
+      method: "POST", headers: authHeaders(null), body: JSON.stringify({ email: email, create_user: false })
+    });
+    if (!res.ok) {
+      var b = await res.json().catch(function () { return {}; });
+      throw new Error(b.msg || b.error_description || b.error || ("Kodi nuk u dërgua (" + res.status + ")"));
+    }
+    return true;
+  }
+  async function verifyOtp(email, token) {
+    var res = await fetch(base() + "/auth/v1/verify", {
+      method: "POST", headers: authHeaders(null), body: JSON.stringify({ type: "email", email: email, token: String(token) })
+    });
+    var b = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(b.msg || b.error_description || b.error || "Kodi nuk është i saktë.");
+    return b;
+  }
+  async function updatePassword(token, password) {
+    var res = await fetch(base() + "/auth/v1/user", {
+      method: "PUT", headers: authHeaders(token), body: JSON.stringify({ password: password })
+    });
+    var b = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(b.msg || b.error_description || b.error || "Fjalëkalimi nuk u ndryshua.");
+    return b;
+  }
+  /* ---------- RPC (funksione SQL) ---------- */
+  async function rpc(fn, args) {
+    var s = getSession();
+    var res = await fetch(base() + "/rest/v1/rpc/" + fn, {
+      method: "POST", headers: authHeaders(s && s.access_token), body: JSON.stringify(args || {})
+    });
+    var text = await res.text();
+    var body = text ? JSON.parse(text) : null;
+    if (!res.ok) throw new Error((body && (body.message || body.hint)) || ("Gabim " + res.status));
+    return body;
+  }
+
+  async function signUp(email, password, metadata) {
+    var res = await fetch(base() + "/auth/v1/signup", {
+      method: "POST", headers: authHeaders(null),
+      body: JSON.stringify({ email: email, password: password, options: { data: metadata || {} } })
+    });
+    var body = await res.json().catch(function () { return {}; });
+    if (!res.ok) {
+      var msg = body.error_description || body.msg || body.error || body.message || ("Regjistrimi dështoi (" + res.status + ")");
+      throw new Error(msg);
+    }
+    return body; // { user, session? } — pa session kur kërkohet konfirmim email
+  }
+
+  /* Lidhje Realtime (WebSocket, Phoenix channels) — postgres_changes */
+  function realtime(channelName, tables, onChange) {
+    var closed = false, retry = 0, ws = null, hb = null, ref = 0;
+    var url = base().replace(/^http/, "ws") + "/realtime/v1/websocket?apikey=" + encodeURIComponent(anon()) + "&vsn=1.0.0";
+    function send(o) { o.ref = String(++ref); try { ws.send(JSON.stringify(o)); } catch (e) {} }
+    function connect() {
+      var s = getSession();
+      try { ws = new WebSocket(url); } catch (e) { retryLater(); return; }
+      ws.onopen = function () {
+        retry = 0;
+        send({
+          topic: "realtime:" + channelName, event: "phx_join",
+          payload: {
+            config: {
+              broadcast: { ack: false }, presence: { key: "" },
+              postgres_changes: tables.map(function (t) { return { event: "*", schema: "public", table: t }; })
+            },
+            access_token: (s && s.access_token) || null
+          }
+        });
+        clearInterval(hb);
+        hb = setInterval(function () { send({ topic: "phoenix", event: "heartbeat", payload: {} }); }, 25000);
+      };
+      ws.onmessage = function (ev) {
+        var msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        if (msg.event === "postgres_changes") {
+          var change = (msg.payload && msg.payload.data) || msg.payload;
+          try { onChange(change); } catch (e) {}
+        }
+      };
+      ws.onclose = function () { clearInterval(hb); if (!closed) retryLater(); };
+      ws.onerror = function () { try { ws.close(); } catch (e) {} };
+    }
+    function retryLater() {
+      clearInterval(hb);
+      retry = Math.min(retry + 1, 6);
+      setTimeout(function () { if (!closed) connect(); }, 1000 * Math.pow(2, Math.max(0, retry - 1)));
+    }
+    connect();
+    return { close: function () { closed = true; clearInterval(hb); try { if (ws) ws.close(); } catch (e) {} } };
+  }
+
   window.SB = {
     isConfigured: isConfigured,
-    signIn: signIn, refresh: refresh, signOut: signOut,
+    realtime: realtime,
+    recover: recover, sendOtp: sendOtp, verifyOtp: verifyOtp, updatePassword: updatePassword, rpc: rpc,
+    signIn: signIn, refresh: refresh, signOut: signOut, signUp: signUp,
     rest: rest, upload: upload, signedUrl: signedUrl,
-    getSession: getSession, clearSession: clearSession
+    getSession: getSession, clearSession: clearSession, saveSession: saveSession
   };
 })();
