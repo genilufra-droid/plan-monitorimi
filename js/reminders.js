@@ -238,6 +238,9 @@
     if (s && q.week_start === ctx.state.weekStart) {
       if (q.kind === "report_missing" || q.kind === "draft_unsent") {
         // s'ka detyrë konkrete — përgjigjja vetëm regjistrohet
+      } else if (ctx.state.reportStatus !== "draft") {
+        // A03: raporti i dorëzuar nuk ndryshohet nga kujtesat; menaxheri e rihap
+        toast("Raporti është dorëzuar — përgjigjja u regjistrua, menaxheri sheh kërkesën për rihapje.");
       } else if (typeof q.task_index === "number") {
         s.week.status = s.week.status || {};
         s.week.status[q.task_index] = status;
@@ -472,20 +475,16 @@
     var st = ctx.state, wf = st.weekFilter, a = managerAnalysis();
     var emps = (st.employees || []).filter(function (e) { return e.role !== "menaxher"; });
     var reports = (st.reports || []).filter(function (r) { return r.week_start === wf; });
-    var lines = ["Punonjesi;Pozicioni;Realizimi %;Risku;Detyra te kryera;Detyra totale;Vonesa;Raporti;Raste aktive"];
+    // A09: CSV me quoting të saktë dhe neutralizim të formulave
+    var rows = [["Punonjesi", "Pozicioni", "Realizimi %", "Risku", "Detyra te kryera", "Detyra totale", "Vonesa", "Raporti", "Raste aktive"]];
     emps.forEach(function (e) {
       var r = reports.filter(function (x) { return x.employee_id === e.id; })[0];
       var m = r ? (r.metrics || { done: r.done_tasks || 0, total: r.total_tasks || 0, late: r.late_tasks || 0, pct: r.week_pct || 0 }) : null;
       var cases = a.items.filter(function (i) { return i.employee_id === e.id; }).length;
-      lines.push([e.full_name, e.position || "", m ? m.pct : "", a.risks[e.id] || 0, m ? m.done : "", m ? m.total : "", m ? m.late : "",
-        !r ? "Mungon" : (r.status === "draft" ? "Draft" : "Po"), cases].join(";"));
+      rows.push([e.full_name, e.position || "", m ? m.pct : "", a.risks[e.id] || 0, m ? m.done : "", m ? m.total : "", m ? m.late : "",
+        !r ? "Mungon" : (r.status === "draft" ? "Draft" : "Po"), cases]);
     });
-    var blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
-    var url = URL.createObjectURL(blob);
-    var link = document.createElement("a");
-    link.href = url; link.download = "raport-monitorimi-" + wf + ".csv";
-    document.body.appendChild(link); link.click(); document.body.removeChild(link);
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    window.PM_UTIL.downloadCsv("raport-monitorimi-" + wf + ".csv", rows);
     toast("Raporti u shkarkua si CSV.");
   }
 
@@ -504,6 +503,7 @@
           '<label class="rem-lab">Ora e fillimit të qetësisë</label><input type="time" id="remQuietFrom" value="' + esc(s.quietFrom) + '">' +
           '<label class="rem-lab">Ora e përfundimit të qetësisë</label><input type="time" id="remQuietTo" value="' + esc(s.quietTo) + '">' +
           '<label class="rem-lab">Ora e përmbledhjes ditore</label><input type="time" id="remSummaryHour" value="' + esc(s.summaryHour) + '">' +
+        '<label class="rem-lab" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="remEnabled" style="width:auto" ' + (s.sendEnabled === false ? "" : "checked") + '> Dërgimi i kujtesave është i aktivizuar</label>' +
           '<label class="rem-lab">Adresa e funksionit send-sms (opsionale)</label>' +
           '<input type="text" id="remEndpoint" placeholder="https://<projekti>.functions.supabase.co/send-sms" value="' + esc(s.endpoint || "") + '">' +
           '<div class="rem-hint">Pa këtë adresë, mesazhet shfaqen si lidhje <b>sms:</b> për t\'i dërguar nga telefoni — asgjë nuk humbet.</div>' +
@@ -557,6 +557,7 @@
       quietFrom: qs("#remQuietFrom").value || "21:00",
       quietTo: qs("#remQuietTo").value || "07:00",
       summaryHour: qs("#remSummaryHour").value || "18",
+      sendEnabled: qs("#remEnabled") ? !!qs("#remEnabled").checked : true,
       endpoint: (qs("#remEndpoint").value || "").trim()
     };
     try { await saveSettings(patch); toast("Orari i kujtesave u ruajt."); }
@@ -571,64 +572,76 @@
     var a = managerAnalysis();
     var msgs = R.buildMessages(a, { orgName: CFG.ORG_NAME, now: new Date() });
     var phones = loadPhones();
-    var existing = await proxies();
-    var quiet = R.inQuiet(new Date(), cache.settings.quietFrom, cache.settings.quietTo);
     if (!msgs.length) { toast("Nuk ka punonjës me detyra të pa kryer për këtë javë."); return; }
     btn.disabled = true;
-    var sent = 0, queued = 0, skipped = 0;
+    try {
+      if (demo()) await sendRemindersDemo(msgs, phones);
+      else await sendRemindersServer(msgs, phones);
+    } catch (e) { toast("Kujtesat dështuan: " + e.message); }
+    btn.disabled = false;
+    await loadNotifications();
+    renderReminders();
+  }
+
+  /* Demo: lokal, pa rrjet */
+  async function sendRemindersDemo(msgs, phones) {
+    var existing = await proxies(), sent = 0, queued = 0, skipped = 0;
+    var quiet = R.inQuiet(new Date(), cache.settings.quietFrom, cache.settings.quietTo);
     for (var i = 0; i < msgs.length; i++) {
       var m = msgs[i];
       if (existing.indexOf(m.dedupe) !== -1) { skipped++; continue; }
       var rec = {
         id: "n-" + Date.now() + "-" + i,
-        employee_id: m.employee_id,
-        employee_name: m.employee_name,
-        channel: "sms",
-        kind: "digest",
-        to_phone: phones[m.employee_id] || "",
-        message: m.message,
-        status: "pritje",
-        provider: "",
-        error: "",
-        dedupe: m.dedupe,
-        day: m.day,
-        created_at: new Date().toISOString(),
-        sent_at: null
+        employee_id: m.employee_id, employee_name: m.employee_name,
+        channel: "sms", kind: "digest", to_phone: phones[m.employee_id] || "",
+        message: m.message, status: quiet ? "radhe" : "demo", provider: "demo",
+        error: quiet ? "Orar qetësie — në radhë" : "", dedupe: m.dedupe, day: m.day,
+        created_at: new Date().toISOString(), sent_at: quiet ? null : new Date().toISOString()
       };
-      if (quiet) { rec.status = "radhe"; rec.error = "Orar qetësie — do të dërgohet pas " + (cache.settings.quietTo || "07:00"); queued++; }
-      else if (demo()) { rec.status = "demo"; rec.provider = "demo"; sent++; }
-      else if (!cache.settings.endpoint) { rec.status = "pritje"; rec.error = "Pa adresë send-sms — dërgoje me lidhjen sms:"; queued++; }
-      else if (!rec.to_phone) { rec.status = "pritje"; rec.error = "Mungon numri i telefonit"; queued++; }
-      else {
-        try {
-          var res = await sendViaFunction(rec);
-          rec.status = res.ok ? "derguar" : "gabim";
-          rec.provider = res.provider || "";
-          if (!res.ok) rec.error = res.error || "Dërgimi dështoi";
-          rec.sent_at = res.ok ? new Date().toISOString() : null;
-          if (res.ok) sent++; else queued++;
-        } catch (e) {
-          rec.status = "gabim"; rec.error = e.message || String(e); queued++;
-        }
-      }
+      if (quiet) queued++; else sent++;
       await addNotification(rec);
     }
-    btn.disabled = false;
-    renderReminders();
-    toast("Kujtesat: " + sent + " të dërguara, " + queued + " në pritje, " + skipped + " dublikata u hoqën.");
-    if (quiet) toast("Jemi në orar qetësie — kujtesat u vunë në radhë.");
+    toast("Kujtesat: " + sent + " të dërguara (demo), " + queued + " në radhë, " + skipped + " dublikata u hoqën.");
   }
 
-  async function sendViaFunction(rec) {
+  /* Real: serveri validon, dedupe-on, zbaton orarin/kufijtë dhe radhën */
+  async function sendRemindersServer(msgs, phones) {
+    var queued = 0, duplicates = 0, skipped = 0, errors = 0;
+    for (var i = 0; i < msgs.length; i++) {
+      var m = msgs[i], phone = (phones[m.employee_id] || "").trim();
+      if (!phone) { skipped++; continue; }
+      try {
+        var r = await window.SB.rpc("pm_enqueue_notification", {
+          p_employee_id: m.employee_id, p_to_phone: phone, p_message: m.message,
+          p_kind: "digest", p_dedupe: m.dedupe
+        });
+        if (r && r.duplicate) duplicates++;
+        else if (r && r.skipped) skipped++;
+        else queued++;
+      } catch (e) { errors++; }
+    }
+    var drained = { sent: 0, failed: 0 };
+    if (cache.settings.endpoint) {
+      try { drained = await callSmsFunction({ action: "drain", limit: 20 }); }
+      catch (e) { toast("Radha u krijua, por dërgimi dështoi: " + e.message); }
+    }
+    toast("Kujtesat: " + drained.sent + " dërguar, " + drained.failed + " dështuar, " +
+      queued + " në radhë, " + duplicates + " dublikata, " + skipped + " pa numër" +
+      (errors ? ", " + errors + " gabime" : "") + ".");
+  }
+
+  /* Thirrja e funksionit send-sms: {action:'drain'} ose {action:'send'}. */
+  async function callSmsFunction(payload) {
+    if (!cache.settings.endpoint) throw new Error("Pa adresë send-sms");
     var s = window.SB.getSession ? window.SB.getSession() : null;
     var res = await fetch(cache.settings.endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": "Bearer " + ((s && s.access_token) || "") },
-      body: JSON.stringify({ to: rec.to_phone, message: rec.message, notificationId: rec.id })
+      body: JSON.stringify(payload)
     });
     var body = await res.json().catch(function () { return {}; });
-    if (!res.ok) return { ok: false, error: body.error || ("HTTP " + res.status) };
-    return { ok: body.ok !== false, provider: body.provider || "", error: body.error || "" };
+    if (!res.ok) throw new Error(body.error || ("HTTP " + res.status));
+    return { ok: body.ok !== false, sent: body.sent || 0, failed: body.failed || 0, queued: body.queued || 0, provider: body.provider || "" };
   }
 
   function openSms(employeeId, name) {
@@ -647,34 +660,42 @@
   async function sendSingleSms() {
     if (!cache.settings) await loadSettings();
     var modal = qs("#smsModal");
-    var rec = {
-      id: "n-" + Date.now(),
-      employee_id: modal.dataset.emp,
-      employee_name: modal.dataset.empName,
-      channel: "sms", kind: "manual",
-      to_phone: qs("#smsTo").value.trim(),
-      message: qs("#smsMsg").value.trim(),
-      status: "pritje", provider: "", error: "",
-      dedupe: "m-" + Date.now(), day: R.isoDate(new Date()),
-      created_at: new Date().toISOString(), sent_at: null
-    };
-    if (!rec.to_phone) { toast("Shkruaj numrin e telefonit."); return; }
-    if (!rec.message) { toast("Shkruaj mesazhin."); return; }
-    if (demo()) { rec.status = "demo"; rec.provider = "demo"; }
-    else if (!cache.settings.endpoint) { rec.status = "pritje"; rec.error = "Pa adresë send-sms — dërgoje me lidhjen sms:"; }
-    else {
-      try {
-        var res = await sendViaFunction(rec);
-        rec.status = res.ok ? "derguar" : "gabim";
-        rec.provider = res.provider || "";
-        rec.error = res.ok ? "" : (res.error || "Dërgimi dështoi");
-        rec.sent_at = res.ok ? new Date().toISOString() : null;
-      } catch (e) { rec.status = "gabim"; rec.error = e.message; }
+    var to = qs("#smsTo").value.trim();
+    var message = qs("#smsMsg").value.trim();
+    if (!to) { toast("Shkruaj numrin e telefonit."); return; }
+    if (!message) { toast("Shkruaj mesazhin."); return; }
+    var employeeId = modal.dataset.emp;
+
+    if (demo()) {
+      await addNotification({
+        id: "n-" + Date.now(), employee_id: employeeId, employee_name: modal.dataset.empName,
+        channel: "sms", kind: "manual", to_phone: to, message: message,
+        status: "demo", provider: "demo", error: "",
+        dedupe: "m-" + Date.now(), day: R.isoDate(new Date()),
+        created_at: new Date().toISOString(), sent_at: new Date().toISOString()
+      });
+      qs("#smsModal").hidden = true;
+      renderReminders(); renderMonitor();
+      toast("Mesazhi u regjistrua (demo).");
+      return;
     }
-    await addNotification(rec);
-    qs("#smsModal").hidden = true;
-    renderReminders(); renderMonitor();
-    toast(rec.status === "pritje" ? "Mesazhi u regjistrua — hape lidhjen sms: për ta dërguar." : "Mesazhi u dërgua (" + (STATUS_LABEL[rec.status] || rec.status) + ").");
+
+    try {
+      var r = await window.SB.rpc("pm_enqueue_notification", {
+        p_employee_id: employeeId, p_to_phone: to, p_message: message,
+        p_kind: "manual", p_dedupe: "m-" + employeeId + "-" + Date.now()
+      });
+      if (r && r.skipped) { toast("Kufiri ditor i kujtesave u arrit për këtë punonjës."); return; }
+      var sent = false;
+      if (cache.settings.endpoint && r && r.id && !r.duplicate) {
+        var out = await callSmsFunction({ action: "send", notificationId: r.id });
+        sent = out.sent > 0;
+      }
+      qs("#smsModal").hidden = true;
+      await loadNotifications();
+      renderReminders(); renderMonitor();
+      toast(sent ? "Mesazhi u dërgua." : "Mesazhi u radhëzua (kontrollo regjistrin).");
+    } catch (e) { toast("Dërgimi dështoi: " + e.message); }
   }
 
   /* ---------- Rivendosja nga menaxheri ---------- */

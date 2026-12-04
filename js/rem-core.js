@@ -21,22 +21,13 @@
     repeat_weak: "Trend negativ 2 javë"
   };
 
+  /* Datat vijnë nga PM_UTIL (Europe/Tirane) — një burim i vetëm me UI-në. */
+  var U = (typeof window !== "undefined" && window.PM_UTIL) || null;
   function pad(n) { return String(n).padStart(2, "0"); }
-  function isoDate(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
-  function mondayISO(d) {
-    var x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
-    return isoDate(x);
-  }
-  function dmy(s) {
-    var d = new Date(s + "T00:00:00");
-    return pad(d.getDate()) + "." + pad(d.getMonth() + 1) + "." + d.getFullYear();
-  }
-  function weekLabel(ws) {
-    var a = new Date(ws + "T00:00:00"), b = new Date(a);
-    b.setDate(a.getDate() + 6);
-    return dmy(ws) + " – " + dmy(isoDate(b));
-  }
+  function isoDate(d) { return U ? U.ymd(d) : (d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())); }
+  function mondayISO(d) { return U ? U.mondayOf(d) : d.toISOString().slice(0, 10); }
+  function dmy(s) { return U ? U.fmtDMY(s) : String(s); }
+  function weekLabel(ws) { return U ? U.weekLabel(ws) : String(ws); }
 
   /* Numri i rreshtave të një tabele — 5 detyra / 5 punë / 3 KPI si bazë */
   function tableCount(store, which) {

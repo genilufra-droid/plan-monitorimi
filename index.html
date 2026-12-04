@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Plan Monitorimi &amp; Raportimi — Sistemi i Punonjësve</title>
-<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/app.css?v=10">
 </head>
 <body>
 
@@ -94,6 +94,14 @@
     </div>
     <div id="docList" style="margin-bottom:14px"></div>
 
+    <div class="panel no-print" id="myActsPanel" hidden>
+      <div class="panel-head">
+        <h3>Aktet e rakordimit — njohja e punonjësit</h3>
+        <span class="muted-sm">mund të konfirmoni vetëm njohjen e aktit tuaj</span>
+      </div>
+      <div id="myActsBody"></div>
+    </div>
+
     <div class="page paper">
       <header class="brand">
         <div class="logo-sm" aria-hidden="true">
@@ -117,7 +125,7 @@
       <section id="sA">
         <h2 class="sec"><span class="k">A</span>PLANI JAVOR I PUNËS — EKZEKUTIMI DITË PAS DITE <span class="tail">( ✓ = kryer për ditën përkatëse)</span></h2>
         <table id="tblWeek">
-          <thead><tr><th>NR</th><th>Aktiviteti / Detyra</th><th>Prioriteti</th><th>Statusi</th>
+          <thead><tr><th>NR</th><th>Aktiviteti / Detyra</th><th>Prioriteti</th><th>Statusi</th><th>Afati</th>
             <th class="c">E Hën</th><th class="c">Mar</th><th class="c">Mër</th><th class="c">Enj</th><th class="c">Pre</th><th class="c">Sht</th><th class="c">Die</th><th>Shënime</th><th class="c">✕</th></tr></thead>
           <tbody></tbody>
         </table>
@@ -125,6 +133,7 @@
         <div class="addrow no-print">
           <button type="button" class="btn btn-out" id="btnAddWeek">＋ Shto detyrë</button>
           <span class="addhint" id="hintWeek"></span>
+          <span class="addhint due-hint" id="dueHint"></span>
         </div>
       </section>
       <hr class="divider">
@@ -387,7 +396,7 @@
 
     <div id="rsStep3" hidden>
       <label for="rsPass">Fjalëkalimi i re</label>
-      <input type="password" id="rsPass" autocomplete="new-password" placeholder="të paktën 6 karaktere">
+      <input type="password" id="rsPass" autocomplete="new-password" placeholder="të paktën 8 karaktere">
       <label for="rsPass2">Përsërit fjalëkalimin</label>
       <input type="password" id="rsPass2" autocomplete="new-password" placeholder="shkruaje përsëri">
       <div class="modal-actions">
@@ -428,15 +437,30 @@
   </div>
 </div>
 
+<!-- ============ MODALI: KONTROLL PARA DORËZIMIT ============ -->
+<div class="modal" id="preSubmitModal" hidden role="dialog" aria-modal="true" aria-labelledby="psTitle">
+  <div class="modal-card">
+    <h3 id="psTitle">Kontroll para dorëzimit</h3>
+    <div class="msub" id="psSummary">—</div>
+    <ul class="pre-list" id="psList"></ul>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-out" id="psCancel">Kthehu dhe plotëso</button>
+      <button type="button" class="btn btn-red" id="psSend">Dërgo gjithsesi</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" role="status"></div>
 
-<script src="js/config.js"></script>
-<script src="js/sb.js"></script>
-<script src="js/demo-data.js"></script>
-<script src="js/rem-core.js"></script>
-<script src="js/reminders.js"></script>
-<script src="js/app.js"></script>
-<script src="js/reset.js"></script>
+<script src="js/config.js?v=10"></script>
+<script src="js/pm-util.js?v=10"></script>
+<script src="js/sb.js?v=10"></script>
+<script src="js/autosave.js?v=10"></script>
+<script src="js/demo-data.js?v=10"></script>
+<script src="js/rem-core.js?v=10"></script>
+<script src="js/reminders.js?v=10"></script>
+<script src="js/app.js?v=10"></script>
+<script src="js/reset.js?v=10"></script>
 <script>
   /* butoni "Akt Rakordimi" në kokën e detajit */
   document.getElementById('btnRakordimDetail').addEventListener('click', function () {

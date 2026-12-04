@@ -133,14 +133,20 @@
     btn.disabled = false;
   }
 
+  var REASON = {
+    invalid: "Kodi nuk është i saktë ose ka skaduar.",
+    expired: "Kodi ka skaduar ose është përdorur. Kërko një kod të re.",
+    weak_password: "Fjalëkalimi duhet të ketë të paktën 8 karaktere dhe nuk mund të jetë emri i email-it."
+  };
   async function savePassword() {
     var p1 = Q("#rsPass").value, p2 = Q("#rsPass2").value;
-    if (p1.length < 6) { err("Fjalëkalimi duhet të ketë të paktën 6 karaktere."); return; }
+    if (p1.length < 8) { err(REASON.weak_password); return; }
     if (p1 !== p2) { err("Dy fjalëkalimet nuk përputhen."); return; }
     var btn = Q("#rsSave"); btn.disabled = true; clearMsg();
     try {
       if (isDemo()) {
         if (!window.PM_DEMO || !window.PM_DEMO.setDemoPassword) throw new Error("Modi demo nuk e mban fjalëkalimin.");
+        if (p1.length < 8) throw new Error(REASON.weak_password);
         window.PM_DEMO.setDemoPassword(st.email, p1);
         try { localStorage.removeItem("pm_demo_reset"); } catch (e) {}
         ok("Fjalëkalimi u ndryshua. Tani mund të hysh me fjalëkalimin e re.");
@@ -148,13 +154,17 @@
         return;
       }
       if (st.session && st.session.access_token && !st.adminCode) {
+        // rrjedha zyrtare e Supabase Auth (sesion nga kodi/lidhja e email-it)
         await window.SB.updatePassword(st.session.access_token, p1);
       } else {
-        // fjalëkalim i vendosur me kod (menaxheri ose kod email që s'ktheu sesion)
-        var done = await window.SB.rpc("pm_set_password_with_code", {
-          p_email: st.email, p_code: String(Q("#rsCode").value || "").replace(/\D/g, ""), p_new_password: p1
+        // kodi i menaxherit: RPC atomik — numëron provat, skadon dhe konsumon kodin
+        if (!st.email) throw new Error("Mungon email-i.");
+        var code = String(Q("#rsCode").value || "").replace(/\D/g, "");
+        if (code.length !== 6) throw new Error("Kodi ka 6 shifra.");
+        var done = await window.SB.rpc("pm_redeem_reset_code", {
+          p_email: st.email, p_code: code, p_new_password: p1
         });
-        if (done !== true) throw new Error("Kodi nuk pranohet më — kërko një kod të re.");
+        if (!done || done.ok !== true) throw new Error(REASON[done && done.reason] || REASON.invalid);
         try { window.SB.clearSession(); } catch (e) {}
       }
       ok("Fjalëkalimi u ndryshua me sukses. Hyr me fjalëkalimin e re.");
