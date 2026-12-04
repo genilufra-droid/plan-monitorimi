@@ -12,7 +12,7 @@
   var ctx = null;
   var cache = { questions: [], notifications: [], settings: null, phones: {}, analysis: null, filter: "all" };
   var KEYS = { q: "pm_demo_questions", n: "pm_demo_notifications", s: "pm_demo_settings", p: "pm_demo_phones" };
-  var DEFAULT_SETTINGS = { quietFrom: "21:00", quietTo: "07:00", summaryHour: "18", endpoint: "", sendEnabled: true };
+  var DEFAULT_SETTINGS = { quietFrom: "21:00", quietTo: "07:00", summaryHour: "18", endpoint: "", sendEnabled: true, channels: { sms: true, inapp: true } };
 
   var STATUS_LABEL = { derguar: "Dërguar", demo: "Demo", pritje: "Në pritje", radhe: "Në radhë", gabim: "Gabim" };
   var SEV_CLASS = { high: "sev-high", med: "sev-med", low: "sev-low" };
@@ -25,6 +25,20 @@
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   function toast(m) { if (ctx && ctx.toast) ctx.toast(m); }
   function fmtTime(t) { try { return new Date(t).toLocaleString("sq-AL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (e) { return t || ""; } }
+  /* «7», «07:00», 18 → «07:00». <input type="time"> e lë fushën BOSH me vlerë
+     jo HH:MM (parazgjedhja «18»/«7» në DB) — kështu humbte ora e përmbledhjes. */
+  function hhm(v) {
+    var m = String(v == null ? "" : v).trim().match(/^(\d{1,2})(?::(\d{1,2}))?$/);
+    if (!m) return "";
+    var h = Math.min(23, parseInt(m[1], 10) || 0);
+    var mi = Math.min(59, parseInt(m[2] || "0", 10) || 0);
+    return (h < 10 ? "0" : "") + h + ":" + (mi < 10 ? "0" : "") + mi;
+  }
+  /* Ora ruhet si numër ore («7»), që ta lexojë edhe SQL-ja (summaryHour::int). */
+  function hourValue(v, fallback) {
+    var t = hhm(v) || hhm(fallback) || "18:00";
+    return String(parseInt(t.slice(0, 2), 10));
+  }
 
   /* ============================================================
      RUAJTJA — demo localStorage / Supabase
@@ -500,9 +514,9 @@
         '<div class="rem-box">' +
           '<div class="sc-lab">Ku konfigurohen kujtesat</div>' +
           '<p class="rem-p">Kujtesat dërgohen vetë nga menaxheri: sistemi përgatit një mesazh për çdo punonjës që ka detyra të pa kryer. Shkruaj numrin e telefonit, cakto orarin dhe shtyp «Dërgo kujtesat».</p>' +
-          '<label class="rem-lab">Ora e fillimit të qetësisë</label><input type="time" id="remQuietFrom" value="' + esc(s.quietFrom) + '">' +
-          '<label class="rem-lab">Ora e përfundimit të qetësisë</label><input type="time" id="remQuietTo" value="' + esc(s.quietTo) + '">' +
-          '<label class="rem-lab">Ora e përmbledhjes ditore</label><input type="time" id="remSummaryHour" value="' + esc(s.summaryHour) + '">' +
+          '<label class="rem-lab">Ora e fillimit të qetësisë</label><input type="time" id="remQuietFrom" value="' + esc(hhm(s.quietFrom)) + '">' +
+          '<label class="rem-lab">Ora e përfundimit të qetësisë</label><input type="time" id="remQuietTo" value="' + esc(hhm(s.quietTo)) + '">' +
+          '<label class="rem-lab">Ora e përmbledhjes ditore</label><input type="time" id="remSummaryHour" value="' + esc(hhm(s.summaryHour)) + '">' +
         '<label class="rem-lab" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="remEnabled" style="width:auto" ' + (s.sendEnabled === false ? "" : "checked") + '> Dërgimi i kujtesave është i aktivizuar</label>' +
           '<label class="rem-lab">Adresa e funksionit send-sms (opsionale)</label>' +
           '<input type="text" id="remEndpoint" placeholder="https://<projekti>.functions.supabase.co/send-sms" value="' + esc(s.endpoint || "") + '">' +
@@ -526,7 +540,7 @@
       '<div class="sc-lab" style="margin:18px 0 6px">Regjistri i kujtesave</div>' +
       '<div class="tbl-scroll"><table class="dt-table"><thead><tr><th>Kur</th><th>Punonjësi</th><th>Mesazhi</th><th>Statusi</th></tr></thead><tbody>' +
       (cache.notifications.length ? cache.notifications.slice(0, 40).map(function (n) {
-        var stTxt = STATUS_LABEL[n.status] || n.status || "—";
+        var stTxt = (STATUS_LABEL[n.status] || n.status || "—") + (n.verified_at && n.status === "derguar" ? " ✓" : "");
         var link = (n.status === "pritje" && n.to_phone) ? ' <a href="sms:' + esc(n.to_phone) + '">sms: ' + esc(n.to_phone) + '</a>' : '';
         return '<tr><td class="nowrap">' + fmtTime(n.created_at) + '</td><td>' + esc(n.employee_name || n.employee_id) + '</td>' +
           '<td class="msg-cell">' + esc(n.message) + link + (n.error ? '<br><span class="red">' + esc(n.error) + '</span>' : '') + '</td>' +
@@ -553,11 +567,14 @@
   }
 
   async function saveRemSettings() {
+    var prev = cache.settings || DEFAULT_SETTINGS;
+    var enabled = qs("#remEnabled") ? !!qs("#remEnabled").checked : true;
     var patch = {
-      quietFrom: qs("#remQuietFrom").value || "21:00",
-      quietTo: qs("#remQuietTo").value || "07:00",
-      summaryHour: qs("#remSummaryHour").value || "18",
-      sendEnabled: qs("#remEnabled") ? !!qs("#remEnabled").checked : true,
+      quietFrom: hhm(qs("#remQuietFrom").value) || hhm(prev.quietFrom) || "21:00",
+      quietTo: hhm(qs("#remQuietTo").value) || hhm(prev.quietTo) || "07:00",
+      summaryHour: hourValue(qs("#remSummaryHour").value, prev.summaryHour),
+      sendEnabled: enabled,
+      channels: { sms: enabled, inapp: true },
       endpoint: (qs("#remEndpoint").value || "").trim()
     };
     try { await saveSettings(patch); toast("Orari i kujtesave u ruajt."); }
@@ -625,6 +642,12 @@
       try { drained = await callSmsFunction({ action: "drain", limit: 20 }); }
       catch (e) { toast("Radha u krijua, por dërgimi dështoi: " + e.message); }
     }
+    if (drained.windowClosed) {
+      toast("Kujtesat u radhëzuan — dërgimi nis sipas orarit" +
+        (drained.nextAt ? ": " + fmtTime(drained.nextAt) : " (qetësia ose ora e përmbledhjes)") +
+        ". " + queued + " në radhë, " + duplicates + " dublikata, " + skipped + " pa numër.");
+      return;
+    }
     toast("Kujtesat: " + drained.sent + " dërguar, " + drained.failed + " dështuar, " +
       queued + " në radhë, " + duplicates + " dublikata, " + skipped + " pa numër" +
       (errors ? ", " + errors + " gabime" : "") + ".");
@@ -640,8 +663,14 @@
       body: JSON.stringify(payload)
     });
     var body = await res.json().catch(function () { return {}; });
-    if (!res.ok) throw new Error(body.error || ("HTTP " + res.status));
-    return { ok: body.ok !== false, sent: body.sent || 0, failed: body.failed || 0, queued: body.queued || 0, provider: body.provider || "" };
+    // 429 = jashtë dritares së dërgimit: nuk është gabim, radha pret orarin.
+    if (res.status !== 429 && !res.ok) throw new Error(body.error || ("HTTP " + res.status));
+    return {
+      ok: body.ok !== false, sent: body.sent || 0, failed: body.failed || 0,
+      queued: body.queued || 0, provider: body.provider || "",
+      windowClosed: res.status === 429 || body.window_open === false,
+      nextAt: body.next_send_at || null
+    };
   }
 
   function openSms(employeeId, name) {
